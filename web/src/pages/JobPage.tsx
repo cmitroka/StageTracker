@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useEffect } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { formatFullDate, formatMonthDay, waitingDays } from '../lib/grid';
 import { StageCell } from '../components/StageCell';
@@ -36,6 +36,12 @@ export function JobPage() {
   const [priority, setPriority] = useState<string | undefined>();
   const [payLabel, setPayLabel] = useState<string | undefined>();
   const [payValue, setPayValue] = useState<string | undefined>();
+  const [dataRefreshed, setDataRefreshed] = useState<Date | null>(null);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setDataRefreshed(new Date()), 100);
+    return () => clearTimeout(timeout);
+  }, []);
 
   const query = useQuery({
     queryKey: ['opportunity', id],
@@ -282,6 +288,9 @@ export function JobPage() {
         <JobDescriptionPanel opportunityId={opportunity.id} />
       </div>
 
+      {dataRefreshed && (
+        <p className="text-xs text-ink-muted mt-2">Data refreshed {formatFullDate(dataRefreshed.toISOString())}</p>
+      )}
       {addingRound && (
         <AddRoundDialog opportunityId={opportunity.id} onClose={() => setAddingRound(false)} />
       )}
