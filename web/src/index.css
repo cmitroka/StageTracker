@@ -1,0 +1,25 @@
+@import 'tailwindcss';
+
+/* Design tokens from the ST-1 spec, section 11. */
+@theme {
+  --color-ink: #111827;
+  --color-ink-muted: #6b7280;
+  --color-line: #e5e7eb;
+  --color-surface: #f9fafb;
+
+  --color-amber-fg: #b45309;
+  --color-amber-bg: #fef3c7;
+  --color-red-fg: #b91c1c;
+  --color-red-bg: #fee2e2;
+  --color-green-fg: #047857;
+  --color-green-bg: #d1fae5;
+  --color-blue-fg: #1d4ed8;
+  --color-blue-bg: #dbeafe;
+}
+
+body {
+  background-color: #ffffff;
+  color: var(--color-ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

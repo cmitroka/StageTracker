@@ -1,0 +1,18 @@
+# .NET
+bin/
+obj/
+*.user
+server/StageTracker.Api/stagetracker.db*
+server/StageTracker.Api/*.db-shm
+server/StageTracker.Api/*.db-wal
+
+# Node
+node_modules/
+web/dist/
+*.local
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
