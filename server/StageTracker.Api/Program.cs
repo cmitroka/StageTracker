@@ -16,5 +16,6 @@ Database.Initialize(app.Configuration);
 app.UseCors();
 app.MapOpenApi(); // /openapi.json — source for the generated TypeScript client
 app.MapStageTrackerEndpoints();
+app.MapRoundEndpoints();
 
 app.Run();

@@ -4,8 +4,14 @@ export type OpportunityRow = components['schemas']['OpportunityRow'];
 export type CreateOpportunityRequest = components['schemas']['CreateOpportunityRequest'];
 export type LogEventRequest = components['schemas']['LogEventRequest'];
 export type StatusRequest = components['schemas']['StatusRequest'];
-export type UpdateOpportunityRequest = components['schemas']['UpdateOpportunityRequest'];
+export type UpdateOpportunityRequest = Partial<components['schemas']['UpdateOpportunityRequest']>;
 export type EventRow = components['schemas']['EventRow'];
+export type RoundRow = components['schemas']['RoundRow'];
+export type RoundPerson = components['schemas']['RoundPerson'];
+export type CreateRoundRequest = components['schemas']['CreateRoundRequest'];
+export type UpdateRoundRequest = components['schemas']['UpdateRoundRequest'];
+export type JobDescriptionRow = components['schemas']['JobDescriptionRow'];
+export type SaveJobDescriptionRequest = components['schemas']['SaveJobDescriptionRequest'];
 
 /** Thresholds arrive as `number | string` from the OpenAPI generator; normalise to numbers. */
 export interface SettingsRow {
@@ -36,7 +42,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(response.status, body?.errors ?? {}, body?.title ?? `Request failed (${response.status})`);
   }
 
-  return (await response.json()) as T;
+  // 204 No Content (e.g. cancel round) has nothing to parse.
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 export const api = {
@@ -73,6 +85,38 @@ export const api = {
   updateOpportunity: (id: number | string, body: UpdateOpportunityRequest) =>
     request<OpportunityRow>(`/api/opportunities/${id}`, {
       method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  rounds: (id: number | string) => request<RoundRow[]>(`/api/opportunities/${id}/rounds`),
+
+  createRound: (id: number | string, body: CreateRoundRequest) =>
+    request<RoundRow>(`/api/opportunities/${id}/rounds`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateRound: (roundId: number | string, body: UpdateRoundRequest) =>
+    request<RoundRow>(`/api/rounds/${roundId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  cancelRound: (roundId: number | string) =>
+    request<void>(`/api/rounds/${roundId}`, { method: 'DELETE' }),
+
+  completeRound: (roundId: number | string) =>
+    request<RoundRow>(`/api/rounds/${roundId}/complete`, { method: 'POST' }),
+
+  /** Direct download URL for the round's calendar file (not fetched as JSON). */
+  icsUrl: (roundId: number | string) => `/api/rounds/${roundId}/ics`,
+
+  jobDescription: (id: number | string) =>
+    request<JobDescriptionRow>(`/api/opportunities/${id}/job-description`),
+
+  saveJobDescription: (id: number | string, body: SaveJobDescriptionRequest) =>
+    request<JobDescriptionRow>(`/api/opportunities/${id}/job-description`, {
+      method: 'PUT',
       body: JSON.stringify(body),
     }),
 };

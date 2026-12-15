@@ -16,12 +16,20 @@ const label: Record<string, string> = {
   ghosted: 'Ghosted',
 };
 
-export function StatusPill({ status }: { status: OpportunityRow['status'] }) {
+export function StatusPill({
+  status,
+  reason,
+}: {
+  status: OpportunityRow['status'];
+  reason?: string | null;
+}) {
   return (
     <span
+      title={reason ?? undefined}
       className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${palette[status] ?? 'bg-surface text-ink-muted'}`}
     >
       {label[status] ?? status}
+      {reason ? ` · ${reason}` : ''}
     </span>
   );
 }

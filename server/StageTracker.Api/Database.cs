@@ -128,12 +128,39 @@ public static class Database
 
         DROP VIEW IF EXISTS v_grid;
         CREATE VIEW v_grid AS
-        SELECT o.*,
+        SELECT
+          o.id, o.company, o.job_title, o.work_mode, o.priority, o.status,
+          o.pay_value, o.pay_label, o.job_url, o.closed_reason, o.created_at,
+          -- Spec section 13: while a Next Up exists the grid Next Step shows the earliest one
+          -- ("Interview 4 · Hiring manager · Thu Dec 18, 2:00 PM"); cancelling restores the
+          -- stored text automatically because the derivation simply stops applying.
+          COALESCE(
+            (SELECT 'Interview ' || r.round_number
+               || CASE WHEN r.name IS NOT NULL AND r.name <> '' THEN ' · ' || r.name ELSE '' END
+               || ' · ' || strftime('%a %b ', replace(r.scheduled_at, 'T', ' '))
+               || ltrim(strftime('%d', replace(r.scheduled_at, 'T', ' ')), '0') || ', '
+               || ltrim(strftime('%I', replace(r.scheduled_at, 'T', ' ')), '0') || ':'
+               || strftime('%M', replace(r.scheduled_at, 'T', ' '))
+               || ' ' || strftime('%p', replace(r.scheduled_at, 'T', ' '))
+             FROM round r
+             WHERE r.opportunity_id = o.id AND r.state = 'next_up'
+             ORDER BY r.scheduled_at, r.round_number
+             LIMIT 1),
+            o.next_step_text) AS next_step_text,
+          COALESCE(
+            (SELECT substr(r.scheduled_at, 1, 10)
+             FROM round r
+             WHERE r.opportunity_id = o.id AND r.state = 'next_up'
+             ORDER BY r.scheduled_at, r.round_number
+             LIMIT 1),
+            o.next_step_date) AS next_step_date,
           (SELECT MAX(event_date) FROM event e WHERE e.opportunity_id = o.id) AS last_event_date,
           -- Spec: "Today minus Last Event". date('now','localtime') keeps the day count on the
           -- user's calendar; julianday('now') is UTC and runs a day ahead in the evening.
-          CAST(julianday(date('now', 'localtime')) - julianday(
-            (SELECT MAX(event_date) FROM event e WHERE e.opportunity_id = o.id)) AS INTEGER) AS days_waiting,
+          -- Clamped at 0: completing a round scheduled in the future would otherwise show
+          -- negative waiting days (NULL for no events is preserved and coalesced downstream).
+          CAST(MAX(0, julianday(date('now', 'localtime')) - julianday(
+            (SELECT MAX(event_date) FROM event e WHERE e.opportunity_id = o.id))) AS INTEGER) AS days_waiting,
           (SELECT MAX(round_number) FROM round r
             WHERE r.opportunity_id = o.id AND r.state = 'completed') AS last_completed_round
         FROM opportunity o;

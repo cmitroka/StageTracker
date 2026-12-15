@@ -84,6 +84,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/opportunities/{id}/rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListRounds"];
+        put?: never;
+        post: operations["CreateRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rounds/{roundId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["CancelRound"];
+        options?: never;
+        head?: never;
+        patch: operations["UpdateRound"];
+        trace?: never;
+    };
+    "/api/rounds/{roundId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CompleteRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rounds/{roundId}/ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DownloadRoundIcs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/opportunities/{id}/job-description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetJobDescription"];
+        put: operations["SaveJobDescription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -99,12 +179,36 @@ export interface components {
             payLabel: null | string;
             jobUrl: null | string;
         };
+        CreatePersonRequest: {
+            name: null | string;
+            title: null | string;
+        };
+        CreateRoundRequest: {
+            name: null | string;
+            /** Format: int64 */
+            roundNumber: null | number | string;
+            scheduledAt: null | string;
+            timeZone: null | string;
+            /** Format: int64 */
+            durationMin: null | number | string;
+            videoUrl: null | string;
+            address: null | string;
+            phone: null | string;
+            prepNotes: null | string;
+            questionsToAsk: null | string;
+            people: null | components["schemas"]["CreatePersonRequest"][];
+        };
         EventRow: {
             /** Format: int64 */
             id: number | string;
             eventDate: string;
             note: string;
             type: string;
+        };
+        JobDescriptionRow: {
+            body: string;
+            /** Format: int64 */
+            wordCount: number | string;
         };
         LogEventRequest: {
             date: null | string;
@@ -135,6 +239,42 @@ export interface components {
             /** Format: int64 */
             lastCompletedRound: number | string;
         };
+        RoundPerson: {
+            /** Format: int64 */
+            id: number | string;
+            name: string;
+            title: null | string;
+        };
+        RoundRow: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            opportunityId: number | string;
+            /** Format: int64 */
+            roundNumber: number | string;
+            name: null | string;
+            state: string;
+            scheduledAt: null | string;
+            timeZone: null | string;
+            /** Format: int64 */
+            durationMin: null | number | string;
+            videoUrl: null | string;
+            address: null | string;
+            phone: null | string;
+            prepNotes: null | string;
+            questionsToAsk: null | string;
+            wentWell: null | string;
+            improve: null | string;
+            notes: null | string;
+            rating: null | string;
+            /** Format: int64 */
+            guesstimate: null | number | string;
+            completedAt: null | string;
+            people: components["schemas"]["RoundPerson"][];
+        };
+        SaveJobDescriptionRequest: {
+            body: null | string;
+        };
         SettingsRow: {
             /** Format: int32 */
             amberDays: number | string;
@@ -147,6 +287,33 @@ export interface components {
         };
         UpdateOpportunityRequest: {
             closedReason: null | string;
+            company: null | string;
+            jobTitle: null | string;
+            workMode: null | string;
+            priority: null | string;
+            payValue: null | string;
+            payLabel: null | string;
+            nextStepText: null | string;
+            nextStepDate: null | string;
+            jobUrl: null | string;
+        };
+        UpdateRoundRequest: {
+            name: null | string;
+            scheduledAt: null | string;
+            timeZone: null | string;
+            /** Format: int64 */
+            durationMin: null | number | string;
+            videoUrl: null | string;
+            address: null | string;
+            phone: null | string;
+            prepNotes: null | string;
+            questionsToAsk: null | string;
+            wentWell: null | string;
+            improve: null | string;
+            notes: null | string;
+            rating: null | string;
+            /** Format: int64 */
+            guesstimate: null | number | string;
         };
     };
     responses: never;
@@ -383,6 +550,281 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpportunityRow"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ListRounds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundRow"][];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CreateRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoundRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundRow"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CancelRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roundId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UpdateRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roundId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRoundRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundRow"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CompleteRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roundId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundRow"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DownloadRoundIcs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roundId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetJobDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDescriptionRow"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SaveJobDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveJobDescriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDescriptionRow"];
                 };
             };
             /** @description Bad Request */

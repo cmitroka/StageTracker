@@ -40,7 +40,19 @@ public record LogEventRequest(string? Date, string? Note, string? NextStepText, 
 
 public record StatusRequest(string? Status, string? ClosedReason);
 
-public record UpdateOpportunityRequest(string? ClosedReason);
+/// <summary>null leaves a field alone; an empty string clears it (except Company/JobTitle,
+/// which must stay non-empty).</summary>
+public record UpdateOpportunityRequest(
+    string? ClosedReason = null,
+    string? Company = null,
+    string? JobTitle = null,
+    string? WorkMode = null,
+    string? Priority = null,
+    string? PayValue = null,
+    string? PayLabel = null,
+    string? NextStepText = null,
+    string? NextStepDate = null,
+    string? JobUrl = null);
 
 public record EventRow(long Id, string EventDate, string Note, string Type);
 
@@ -147,9 +159,21 @@ public static class Endpoints
         var where = $"WHERE o.status IN ({statuses})";
 
         // Spec section 3: offers pinned, then longest waiting. Section 4: Last Event, newest first.
+        // ST-8: a Next Up due within 7 days lifts its row above the waiting list (soonest first).
         var order = closed
             ? "ORDER BY o.last_event_date DESC, o.id DESC"
-            : "ORDER BY (o.status = 'offer') DESC, o.days_waiting DESC, o.id DESC";
+            : """
+              ORDER BY (o.status = 'offer') DESC,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM round r
+                  WHERE r.opportunity_id = o.id AND r.state = 'next_up'
+                    AND date(r.scheduled_at) <= date('now', 'localtime', '+7 days'))
+                  THEN 0 ELSE 1 END,
+                COALESCE((SELECT MIN(r.scheduled_at) FROM round r
+                  WHERE r.opportunity_id = o.id AND r.state = 'next_up'
+                    AND date(r.scheduled_at) <= date('now', 'localtime', '+7 days')), '9999-12-31'),
+                o.days_waiting DESC, o.id DESC
+              """;
 
         using var db = Database.OpenConnection();
 
@@ -350,7 +374,8 @@ public static class Endpoints
         return Results.Ok(ReadRow(db, id));
     }
 
-    /// <summary>Spec section 4: the Closed grid's Reason/Note column is editable.</summary>
+    /// <summary>Spec section 4 (Closed grid Reason/Note) and ST-7 (editable header fields).
+    /// Null leaves a field alone; an empty string clears it.</summary>
     internal static IResult UpdateOpportunity(int id, UpdateOpportunityRequest request)
     {
         using var db = Database.OpenConnection();
@@ -359,18 +384,97 @@ public static class Endpoints
             return Results.NotFound();
         }
 
-        if (request.ClosedReason is not null)
+        var errors = new Dictionary<string, string[]>();
+
+        // Columns that may never be emptied.
+        if (request.Company is not null && string.IsNullOrWhiteSpace(request.Company))
         {
-            var trimmed = request.ClosedReason.Trim();
+            errors["company"] = ["Company cannot be empty."];
+        }
+        if (request.JobTitle is not null && string.IsNullOrWhiteSpace(request.JobTitle))
+        {
+            errors["jobTitle"] = ["Job title cannot be empty."];
+        }
+        if (request.Priority is not null && request.Priority is not ("A" or "B" or "C"))
+        {
+            errors["priority"] = ["Priority must be A, B or C."];
+        }
+        if (request.WorkMode is not null
+            && request.WorkMode is not ("" or "remote" or "hybrid" or "onsite"))
+        {
+            errors["workMode"] = ["Work mode must be remote, hybrid or onsite."];
+        }
+        if (request.PayLabel is not null
+            && request.PayLabel is not ("" or "posted" or "ask" or "offer"))
+        {
+            errors["payLabel"] = ["Pay label must be posted, ask or offer."];
+        }
+        if (request.NextStepDate is not null
+            && request.NextStepDate != string.Empty
+            && !DateTime.TryParseExact(request.NextStepDate, "yyyy-MM-dd", null,
+                System.Globalization.DateTimeStyles.None, out _))
+        {
+            errors["nextStepDate"] = ["Use the format yyyy-MM-dd."];
+        }
+        if (request.JobUrl is not null
+            && request.JobUrl.Trim() != string.Empty
+            && (!Uri.TryCreate(request.JobUrl.Trim(), UriKind.Absolute, out var uri)
+                || (uri.Scheme != "http" && uri.Scheme != "https")))
+        {
+            errors["jobUrl"] = ["The posting URL must start with http:// or https://."];
+        }
+
+        if (errors.Count > 0)
+        {
+            return Results.ValidationProblem(errors);
+        }
+
+        var sets = new List<string>();
+        var parameters = new DynamicParameters();
+        parameters.Add("id", id);
+        var index = 0;
+
+        void Set(string column, object? value)
+        {
+            var name = $"p{++index}";
+            sets.Add($"{column} = @{name}");
+            parameters.Add(name, value);
+        }
+
+        void SetText(string column, string? value, bool clearable = true)
+        {
+            if (value is null) return;
+            var trimmed = value.Trim();
+            if (trimmed == string.Empty)
+            {
+                if (clearable) Set(column, null);
+                return;
+            }
+            Set(column, trimmed);
+        }
+
+        SetText("closed_reason", request.ClosedReason);
+        SetText("company", request.Company, clearable: false);
+        SetText("job_title", request.JobTitle, clearable: false);
+        SetText("work_mode", request.WorkMode);
+        SetText("priority", request.Priority, clearable: false);
+        SetText("pay_value", request.PayValue);
+        SetText("pay_label", request.PayLabel);
+        SetText("next_step_text", request.NextStepText);
+        SetText("next_step_date", request.NextStepDate);
+        SetText("job_url", request.JobUrl);
+
+        if (sets.Count > 0)
+        {
             db.Execute(
-                "UPDATE opportunity SET closed_reason = @reason WHERE id = @id",
-                new { id, reason = trimmed == string.Empty ? null : trimmed });
+                $"UPDATE opportunity SET {string.Join(", ", sets)} WHERE id = @id",
+                parameters);
         }
 
         return Results.Ok(ReadRow(db, id));
     }
 
-    private static bool OpportunityExists(SqliteConnection db, int id)
+    internal static bool OpportunityExists(SqliteConnection db, int id)
         => db.ExecuteScalar<int>("SELECT COUNT(*) FROM opportunity WHERE id = @id", new { id }) > 0;
 
     /// <summary>Spec section 5: the row's activity log, newest first.</summary>

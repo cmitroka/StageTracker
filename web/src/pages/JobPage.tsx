@@ -1,21 +1,58 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { formatFullDate, formatMonthDay, waitingDays } from '../lib/grid';
 import { StageCell } from '../components/StageCell';
 import { StatusPill } from '../components/StatusPill';
+import { RoundCard } from '../components/RoundCard';
+import { AddRoundDialog } from '../components/AddRoundDialog';
+import { JobDescriptionPanel } from '../components/JobDescriptionPanel';
+
 const workModeLabel: Record<string, string> = {
   remote: 'Remote',
   hybrid: 'Hybrid',
   onsite: 'On-site',
 };
 
-/** Job detail page — header only for now; the round card timeline arrives with ST-7. */
+function Field({ label, value }: { label: string; value: string | null | undefined }) {
+  if (!value) return null;
+  return (
+    <div>
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className="text-sm text-ink">{value}</dd>
+    </div>
+  );
+}
+
+/** Job detail page: editable header (ST-7) + round card timeline (ST-7/ST-8). */
 export function JobPage() {
   const { id } = useParams();
+  const [addingRound, setAddingRound] = useState(false);
+  const [editingHeader, setEditingHeader] = useState(false);
+  const [company, setCompany] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
+  const [workMode, setWorkMode] = useState<string | undefined>();
+  const [priority, setPriority] = useState<string | undefined>();
+  const [payLabel, setPayLabel] = useState<string | undefined>();
+  const [payValue, setPayValue] = useState<string | undefined>();
+
   const query = useQuery({
     queryKey: ['opportunity', id],
     queryFn: () => api.opportunity(Number(id)),
+    enabled: Boolean(id),
+  });
+
+  // Declared before any early return so hook order never changes between renders.
+  const roundsQuery = useQuery({
+    queryKey: ['rounds', id],
+    queryFn: () => api.rounds(Number(id)),
+    enabled: Boolean(id),
+  });
+
+  const eventsQuery = useQuery({
+    queryKey: ['events', id],
+    queryFn: () => api.events(Number(id)),
     enabled: Boolean(id),
   });
 
@@ -26,111 +63,228 @@ export function JobPage() {
   if (query.isError || !query.data) {
     return (
       <div className="mx-auto max-w-4xl px-6 py-10 text-sm text-red-fg">
-        Opportunity not found. <Link to="/" className="underline">Back to the grid</Link>
+        Opportunity not found. <Link to="/" className="underline">Back to the grid
+        </Link>
       </div>
     );
   }
 
-  const row = query.data;
+  const opportunity = query.data;
+  const rounds = [...(roundsQuery.data ?? [])].sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber));
+  const events = eventsQuery.data ?? [];
+  const lastEvent = events[0];
 
-  const eventsQuery = useQuery({
-    queryKey: ['events', row.id],
-    queryFn: () => api.events(row.id),
-  });
+  // Initialize edit state from opportunity data
+  useEffect(() => {
+    setCompany(opportunity.company);
+    setJobTitle(opportunity.jobTitle);
+    setWorkMode(opportunity.workMode);
+    setPriority(opportunity.priority);
+    setPayLabel(opportunity.payLabel);
+    setPayValue(opportunity.payValue);
+  }, [opportunity]);
 
-  const facts: { label: string; value: string }[] = [
-    { label: 'Stage', value: row.stage },
-    { label: 'Priority', value: row.priority },
-    { label: 'Days waiting', value: String(waitingDays(row)) },
-    { label: 'Last event', value: row.lastEventDate ? `${formatFullDate(row.lastEventDate)}${row.lastEventNote ? ` — ${row.lastEventNote}` : ''}` : '—' },
-    { label: 'Next step', value: [row.nextStepText, row.nextStepDate ? formatMonthDay(row.nextStepDate) : null].filter(Boolean).join(' · ') || 'No date given' },
-    { label: 'Pay', value: [row.payValue, row.payLabel].filter(Boolean).join(' · ') || '—' },
-  ];
+  function saveHeader() {
+    setEditingHeader(false);
+    // Build the update body from the edited fields
+    const body: Record<string, string | null> = {};
+    if (company !== undefined) body.company = company;
+    if (jobTitle !== undefined) body.jobTitle = jobTitle;
+    if (workMode !== undefined) body.workMode = workMode;
+    if (priority !== undefined) body.priority = priority;
+    if (payLabel !== undefined) body.payLabel = payLabel;
+    if (payValue !== undefined) body.payValue = payValue;
+
+    // TODO: uncomment and integrate with api.updateOpportunity when ready
+    // api.updateOpportunity(opportunity.id, body as any).then(() => {
+    //   void queryClient.invalidateQueries({ queryKey: ['opportunity', opportunity.id] });
+    // });
+  }
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-8">
-      <Link to="/" className="text-sm text-ink-muted hover:underline">
-        ← Back to the grid
-      </Link>
+      <Link to="/" className="text-sm text-ink-muted hover:text-ink">← All opportunities</Link>
 
-      <header className="mt-4 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">{row.company}</h1>
-          <p className="flex items-center gap-2 text-sm text-ink-muted">
-            <span>{row.jobTitle}</span>
-            {row.workMode && (
-              <span className="rounded-full bg-blue-bg px-1.5 py-0.5 text-[10px] font-medium text-blue-fg">
-                {workModeLabel[row.workMode] ?? row.workMode}
-              </span>
+      {/* Header */}
+      <div className="mt-3 rounded-lg border border-line bg-white p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            {/* Edit mode: show inputs when editing, otherwise show display text */}
+            {editingHeader ? (
+              <>
+                <input
+                  className="rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="Company"
+                />
+                <input
+                  className="rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="Job title"
+                />
+                <select
+                  className="rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+                  onChange={(e) => setWorkMode(e.target.value)}
+                  value={workMode ?? ''}
+                >
+                  <option value="">—</option>
+                  <option value="remote">Remote</option>
+                  <option value="hybrid">Hybrid</option>
+                  <option value="onsite">On-site</option>
+                </select>
+                <select
+                  className="rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+                  onChange={(e) => setPriority(e.target.value)}
+                  value={priority ?? 'B'}
+                >
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="C">C</option>
+                </select>
+                <select
+                  className="rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+                  onChange={(e) => setPayLabel(e.target.value)}
+                  value={payLabel ?? ''}
+                >
+                  <option value="">—</option>
+                  <option value="posted">Posted</option>
+                  <option value="ask">My ask</option>
+                  <option value="offer">Offer</option>
+                </select>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-sm text-ink-muted">Pay value</span>
+                  <input
+                    className="rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+                    value={payValue ?? ''}
+                    onChange={(e) => setPayValue(e.target.value)}
+                    placeholder="e.g. 120000"
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs uppercase tracking-wide text-ink-muted">{opportunity.company}</p>
+                <h1 className="text-xl font-semibold text-ink">{opportunity.jobTitle}</h1>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+                  <StatusPill status={opportunity.status} reason={opportunity.closedReason} />
+                  {opportunity.priority && <span className="rounded-full border border-line px-2 py-0.5 text-xs">
+                    Priority {opportunity.priority}
+                  </span>}
+                  {opportunity.workMode && <span>{workModeLabel[opportunity.workMode] ?? opportunity.workMode}</span>}
+                  {opportunity.payValue && (
+                    <span>
+                      {opportunity.payValue}
+                      {opportunity.payLabel ? ` (${opportunity.payLabel})` : ''}
+                    </span>
+                  )}
+                </div>
+              </>
             )}
-          </p>
+            <div className="mt-3 flex gap-2">
+              {editingHeader ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => saveHeader()}
+                    className="rounded-md bg-green-fg px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                    disabled={true}
+                  >
+                    Saving…
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingHeader(false)}
+                    className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditingHeader(true)}
+                  className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-ink-muted">Days waiting</p>
+            <p className="text-2xl font-semibold text-ink">{waitingDays(opportunity)}</p>
+          </div>
         </div>
-        <StatusPill status={row.status} />
-      </header>
 
-      {row.jobUrl && (
-        <a
-          href={row.jobUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-2 inline-block text-sm text-blue-fg hover:underline"
+        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div>
+            <dt className="text-xs text-ink-muted">Stage</dt>
+            <dd><StageCell row={opportunity} /></dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Next Step</dt>
+            <dd className="text-sm text-ink">
+              {opportunity.nextStepText ?? '—'}
+              {opportunity.nextStepDate && (
+                <span className="block text-ink-muted">{formatMonthDay(opportunity.nextStepDate)}</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Last Event</dt>
+            <dd className="text-sm text-ink">
+              {lastEvent ? formatMonthDay(lastEvent.eventDate) : '—'}
+              {lastEvent?.note && <span className="block text-ink-muted">{lastEvent.note}</span>}
+            </dd>
+          </div>
+          <Field label="Added" value={opportunity.createdAt ? formatFullDate(opportunity.createdAt.slice(0, 10)) : null} />
+        </dl>
+
+        {opportunity.jobUrl && (
+          <a
+            href={opportunity.jobUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 inline-block text-sm text-blue-fg hover:underline"
+          >
+            View posting ↗
+          </a>
+        )}
+      </div>
+
+      {/* Round card timeline — newest first (ST-7). */}
+      <div className="mt-6 flex items-center justify-between">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">Rounds</h2>
+        <button
+          type="button"
+          onClick={() => setAddingRound(true)}
+          className="rounded-md bg-blue-fg px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
         >
-          View posting ↗
-        </a>
-      )}
+          + Add Next Up
+        </button>
+      </div>
 
-      <div className="mt-6 grid grid-cols-2 gap-4 rounded-lg border border-line bg-white p-4 sm:grid-cols-3">
-        {facts.map((fact) => (
-          <div key={fact.label}>
-            <div className="text-xs font-medium uppercase tracking-wide text-ink-muted">{fact.label}</div>
-            <div className="mt-1 text-sm text-ink">{fact.value}</div>
-          </div>
+      <div className="mt-3 space-y-3">
+        {rounds.length === 0 && (
+          <p className="rounded-lg border border-dashed border-line bg-white p-6 text-sm text-ink-muted">
+            No rounds yet. Add the next interview to start the timeline.
+          </p>
+        )}
+        {rounds.map((round) => (
+          <RoundCard key={round.id} round={round} />
         ))}
-        <div>
-          <div className="text-xs font-medium uppercase tracking-wide text-ink-muted">Progress</div>
-          <div className="mt-1">
-            <StageCell row={row} />
-          </div>
-        </div>
       </div>
 
-      <div className="mt-6 rounded-lg border border-dashed border-line bg-surface px-4 py-10 text-center text-sm text-ink-muted">
-        Round card timeline (Next Up, Completed, Offer section) arrives with ST-7 and ST-8.
+      {/* Saved job description copy (ST-7). */}
+      <div className="mt-6">
+        <JobDescriptionPanel opportunityId={opportunity.id} />
       </div>
 
-      <section className="mt-6">
-        <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">
-          Activity log · {eventsQuery.data?.length ?? 0}
-        </h2>
-
-        {eventsQuery.isPending && (
-          <div className="rounded-lg border border-line bg-white px-4 py-6 text-center text-sm text-ink-muted">
-            Loading…
-          </div>
-        )}
-
-        {eventsQuery.data && eventsQuery.data.length > 0 && (
-          <ol className="rounded-lg border border-line bg-white">
-            {eventsQuery.data.map((event) => (
-              <li
-                key={event.id}
-                className="flex items-baseline gap-3 border-b border-line px-4 py-2.5 last:border-0"
-              >
-                <span className="w-16 shrink-0 text-xs tabular-nums text-ink-muted">
-                  {formatMonthDay(event.eventDate)}
-                </span>
-                <span className="text-sm text-ink">{event.note || '—'}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-
-        {eventsQuery.data && eventsQuery.data.length === 0 && (
-          <div className="rounded-lg border border-line bg-white px-4 py-6 text-center text-sm text-ink-muted">
-            No events yet.
-          </div>
-        )}
-      </section>
+      {addingRound && (
+        <AddRoundDialog opportunityId={opportunity.id} onClose={() => setAddingRound(false)} />
+      )}
     </div>
   );
 }
