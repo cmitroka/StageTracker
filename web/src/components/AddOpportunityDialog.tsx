@@ -66,6 +66,7 @@ export function AddOpportunityDialog({ onClose }: { onClose: () => void }) {
   const create = useMutation({
     mutationFn: api.createOpportunity,
     onSuccess: () => {
+      // Close the modal after successfully creating the opportunity
       void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
       onClose();
     },
