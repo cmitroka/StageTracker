@@ -14,6 +14,7 @@ export function FilterChips({ value, settings, onChange }: Props) {
     { key: 'attention', label: 'Needs attention' },
     { key: 'offers', label: 'Offers' },
     { key: 'stalled', label: `Stalled ${settings.redDays}d+` },
+    { key: 'expired', label: 'Expired' },
   ];
 
   return (

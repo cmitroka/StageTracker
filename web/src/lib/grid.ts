@@ -1,6 +1,6 @@
 import type { OpportunityRow, SettingsRow } from '../api/client';
 
-export type Chip = 'all' | 'attention' | 'offers' | 'stalled';
+export type Chip = 'all' | 'attention' | 'offers' | 'stalled' | 'expired';
 export type SortKey = 'daysWaiting' | 'priority' | 'nextStepDate' | 'company';
 export type Tone = 'neutral' | 'amber' | 'red';
 
@@ -59,6 +59,8 @@ export function filterRows(rows: OpportunityRow[], chip: Chip, settings: Setting
       return rows.filter((row) => row.status === 'offer');
     case 'stalled':
       return rows.filter((row) => waitingDays(row) >= settings.redDays);
+    case 'expired':
+      return rows.filter((row) => row.status === 'offer' && waitingDays(row) >= settings.redDays * 2);
     case 'attention':
       return rows.filter((row) => needsAttention(row, settings));
   }
