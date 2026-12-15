@@ -33,6 +33,13 @@ function countdownBadge(round: RoundRow): { text: string; tone: string } | null 
   return { text: `In ${days} days`, tone: 'bg-surface text-ink-muted' };
 }
 
+function durationBadge(round: RoundRow): string | null {
+  if (round.durationMin == null) return null;
+  if (round.durationMin >= 360) return `${Math.round(round.durationMin / 60)}h`;
+  if (round.durationMin >= 60) return `${round.durationMin} min`;
+  return `${round.durationMin} min`;
+}
+
 function Line({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) return null;
   return (
@@ -122,6 +129,11 @@ export function RoundCard({ round }: { round: RoundRow }) {
           {badge && (
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.tone}`}>
               {badge.text}
+            </span>
+          )}
+          {durationBadge(round) && (
+            <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-surface text-ink-muted">
+              {durationBadge(round)}
             </span>
           )}
           <span
