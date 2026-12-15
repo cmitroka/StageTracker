@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import { formatFullDate, formatMonthDay, waitingDays } from '../lib/grid';
 import { StageCell } from '../components/StageCell';
 import { StatusPill } from '../components/StatusPill';
-
 const workModeLabel: Record<string, string> = {
   remote: 'Remote',
   hybrid: 'Hybrid',
@@ -33,6 +32,11 @@ export function JobPage() {
   }
 
   const row = query.data;
+
+  const eventsQuery = useQuery({
+    queryKey: ['events', row.id],
+    queryFn: () => api.events(row.id),
+  });
 
   const facts: { label: string; value: string }[] = [
     { label: 'Stage', value: row.stage },
@@ -93,6 +97,40 @@ export function JobPage() {
       <div className="mt-6 rounded-lg border border-dashed border-line bg-surface px-4 py-10 text-center text-sm text-ink-muted">
         Round card timeline (Next Up, Completed, Offer section) arrives with ST-7 and ST-8.
       </div>
+
+      <section className="mt-6">
+        <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">
+          Activity log · {eventsQuery.data?.length ?? 0}
+        </h2>
+
+        {eventsQuery.isPending && (
+          <div className="rounded-lg border border-line bg-white px-4 py-6 text-center text-sm text-ink-muted">
+            Loading…
+          </div>
+        )}
+
+        {eventsQuery.data && eventsQuery.data.length > 0 && (
+          <ol className="rounded-lg border border-line bg-white">
+            {eventsQuery.data.map((event) => (
+              <li
+                key={event.id}
+                className="flex items-baseline gap-3 border-b border-line px-4 py-2.5 last:border-0"
+              >
+                <span className="w-16 shrink-0 text-xs tabular-nums text-ink-muted">
+                  {formatMonthDay(event.eventDate)}
+                </span>
+                <span className="text-sm text-ink">{event.note || '—'}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {eventsQuery.data && eventsQuery.data.length === 0 && (
+          <div className="rounded-lg border border-line bg-white px-4 py-6 text-center text-sm text-ink-muted">
+            No events yet.
+          </div>
+        )}
+      </section>
     </div>
   );
 }

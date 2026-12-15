@@ -2,6 +2,10 @@ import type { components } from './schema';
 
 export type OpportunityRow = components['schemas']['OpportunityRow'];
 export type CreateOpportunityRequest = components['schemas']['CreateOpportunityRequest'];
+export type LogEventRequest = components['schemas']['LogEventRequest'];
+export type StatusRequest = components['schemas']['StatusRequest'];
+export type UpdateOpportunityRequest = components['schemas']['UpdateOpportunityRequest'];
+export type EventRow = components['schemas']['EventRow'];
 
 /** Thresholds arrive as `number | string` from the OpenAPI generator; normalise to numbers. */
 export interface SettingsRow {
@@ -44,11 +48,31 @@ export const api = {
   opportunities: (grid: 'active' | 'closed' = 'active') =>
     request<OpportunityRow[]>(`/api/opportunities?grid=${grid}`),
 
-  opportunity: (id: number) => request<OpportunityRow>(`/api/opportunities/${id}`),
+  opportunity: (id: number | string) => request<OpportunityRow>(`/api/opportunities/${id}`),
+
+  events: (id: number | string) => request<EventRow[]>(`/api/opportunities/${id}/events`),
 
   createOpportunity: (body: CreateOpportunityRequest) =>
     request<OpportunityRow>('/api/opportunities', {
       method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  logEvent: (id: number | string, body: LogEventRequest) =>
+    request<OpportunityRow>(`/api/opportunities/${id}/events`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  setStatus: (id: number | string, body: StatusRequest) =>
+    request<OpportunityRow>(`/api/opportunities/${id}/status`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateOpportunity: (id: number | string, body: UpdateOpportunityRequest) =>
+    request<OpportunityRow>(`/api/opportunities/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(body),
     }),
 };

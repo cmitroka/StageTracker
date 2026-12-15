@@ -2,7 +2,9 @@ import { Link } from 'react-router-dom';
 import type { OpportunityRow, SettingsRow } from '../api/client';
 import { formatMonthDay, isOffer } from '../lib/grid';
 import { DaysWaitingCell } from './DaysWaitingCell';
+import { LogEventButton } from './LogEventButton';
 import { StageCell } from './StageCell';
+import { StatusMenu } from './StatusMenu';
 import { StatusPill } from './StatusPill';
 
 const workModeLabel: Record<string, string> = {
@@ -32,7 +34,7 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
-      <table className="w-full min-w-[900px] border-collapse text-sm">
+      <table className="w-full min-w-[1040px] border-collapse text-sm">
         <thead>
           <tr className="border-b border-line bg-surface">
             <th className={th}>Company / Job</th>
@@ -43,6 +45,7 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
             <th className={th}>Priority</th>
             <th className={th}>Pay</th>
             <th className={th}>Status</th>
+            <th className={th}>Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -120,6 +123,13 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
               <td className={td}>
                 <StatusPill status={row.status} />
+              </td>
+
+              <td className={td}>
+                <div className="flex gap-1.5">
+                  <LogEventButton row={row} />
+                  <StatusMenu row={row} />
+                </div>
               </td>
             </tr>
           ))}
