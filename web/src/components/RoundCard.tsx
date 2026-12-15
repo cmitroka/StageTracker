@@ -35,6 +35,7 @@ function countdownBadge(round: RoundRow): { text: string; tone: string } | null 
 
 function durationBadge(round: RoundRow): string | null {
   if (round.durationMin == null) return null;
+  if (round.durationMin <= 0) return `${round.durationMin} min`;
   if (round.durationMin >= 360) return `${Math.round(round.durationMin / 60)}h`;
   if (round.durationMin >= 60) return `${round.durationMin} min`;
   return `${round.durationMin} min`;
