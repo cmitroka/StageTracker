@@ -10,12 +10,24 @@ const td = 'px-3 py-3 align-top';
 
 /** Spec section 4: the muted Closed grid with an editable Reason/Note and Reopen. */
 export function ClosedGrid({ rows }: { rows: OpportunityRow[] }) {
+  const closedCount = rows.length;
+  
   return (
     <div className="rounded-lg border border-line bg-surface/60 opacity-80">
       <div className="border-b border-line px-4 py-2 text-xs font-medium uppercase tracking-wide text-ink-muted">
         Closed
       </div>
 
+      <div className="px-4 py-2 text-sm text-ink-muted">
+        <span>{closedCount} {closedCount === 1 ? 'closed' : 'closed'}</span>
+        <button
+          onClick={() => window.print()}
+          className="ml-2 rounded-md border border-line px-2 py-1 text-xs text-ink-muted hover:bg-surface"
+          title="Print closed grid"
+        >
+          Print
+        </button>
+      </div>
       {rows.length === 0 ? (
         <div className="px-4 py-8 text-center text-sm text-ink-muted">
           Nothing closed yet — rejected, withdrew and ghosted opportunities land here.
