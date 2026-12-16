@@ -6,6 +6,10 @@ export type LogEventRequest = components['schemas']['LogEventRequest'];
 export type StatusRequest = components['schemas']['StatusRequest'];
 export type UpdateOpportunityRequest = Partial<components['schemas']['UpdateOpportunityRequest']>;
 export type EventRow = components['schemas']['EventRow'];
+export type ContactEventRow = components['schemas']['ContactEventRow'];
+export type CreateContactEventRequest = components['schemas']['CreateContactEventRequest'];
+export type UpdateContactEventRequest = Partial<components['schemas']['UpdateContactEventRequest']>;
+export type TimelineRow = components['schemas']['TimelineRow'];
 export type RoundRow = components['schemas']['RoundRow'];
 export type RoundPerson = components['schemas']['RoundPerson'];
 export type CreateRoundRequest = components['schemas']['CreateRoundRequest'];
@@ -87,6 +91,26 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+
+  // ST-24 contact events (recruiter emails/calls, distinct from the legacy log above).
+  contactEvents: (id: number | string) => request<ContactEventRow[]>(`/api/opportunities/${id}/contact-events`),
+
+  createContactEvent: (id: number | string, body: CreateContactEventRequest) =>
+    request<ContactEventRow>(`/api/opportunities/${id}/contact-events`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateContactEvent: (eventId: number | string, body: UpdateContactEventRequest) =>
+    request<ContactEventRow>(`/api/contact-events/${eventId}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  deleteContactEvent: (eventId: number | string) =>
+    request<void>(`/api/contact-events/${eventId}`, { method: 'DELETE' }),
+
+  timeline: (id: number | string) => request<TimelineRow[]>(`/api/opportunities/${id}/timeline`),
 
   rounds: (id: number | string) => request<RoundRow[]>(`/api/opportunities/${id}/rounds`),
 

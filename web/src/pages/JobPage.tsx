@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { api, type ContactEventRow } from '../api/client';
 import { formatFullDate, formatMonthDay, waitingDays } from '../lib/grid';
 import { StageCell } from '../components/StageCell';
 import { StatusPill } from '../components/StatusPill';
-import { RoundCard } from '../components/RoundCard';
 import { AddRoundDialog } from '../components/AddRoundDialog';
+import { EventDialog } from '../components/EventDialog';
+import { Timeline } from '../components/Timeline';
 import { JobDescriptionPanel } from '../components/JobDescriptionPanel';
 
 const workModeLabel: Record<string, string> = {
@@ -25,10 +26,13 @@ function Field({ label, value }: { label: string; value: string | null | undefin
   );
 }
 
-/** Job detail page: editable header (ST-7) + round card timeline (ST-7/ST-8). */
+/** Job detail page: editable header (ST-7) + combined timeline (ST-24: rounds and
+ *  contact events merged; rounds keep their cards with complete/cancel/debrief). */
 export function JobPage() {
   const { id } = useParams();
   const [addingRound, setAddingRound] = useState(false);
+  const [addingEvent, setAddingEvent] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<ContactEventRow | null>(null);
   const [editingHeader, setEditingHeader] = useState(false);
   const [company, setCompany] = useState('');
   const [jobTitle, setJobTitle] = useState('');
@@ -56,9 +60,9 @@ export function JobPage() {
     enabled: Boolean(id),
   });
 
-  const eventsQuery = useQuery({
-    queryKey: ['events', id],
-    queryFn: () => api.events(Number(id)),
+  const timelineQuery = useQuery({
+    queryKey: ['timeline', id],
+    queryFn: () => api.timeline(Number(id)),
     enabled: Boolean(id),
   });
 
@@ -77,17 +81,15 @@ export function JobPage() {
 
   const opportunity = query.data;
   const rounds = [...(roundsQuery.data ?? [])].sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber));
-  const events = eventsQuery.data ?? [];
-  const lastEvent = events[0];
 
   // Initialize edit state from opportunity data
   useEffect(() => {
     setCompany(opportunity.company);
     setJobTitle(opportunity.jobTitle);
-    setWorkMode(opportunity.workMode);
+    setWorkMode(opportunity.workMode ?? undefined);
     setPriority(opportunity.priority);
-    setPayLabel(opportunity.payLabel);
-    setPayValue(opportunity.payValue);
+    setPayLabel(opportunity.payLabel ?? undefined);
+    setPayValue(opportunity.payValue ?? undefined);
   }, [opportunity]);
 
   function saveHeader() {
@@ -220,7 +222,7 @@ export function JobPage() {
           </div>
           <div className="text-right">
             <p className="text-xs text-ink-muted">Days waiting</p>
-            <p className="text-2xl font-semibold text-ink">{waitingDays(opportunity)}</p>
+            <p className="text-2xl font-semibold text-ink">{waitingDays(opportunity) ?? '—'}</p>
           </div>
         </div>
 
@@ -241,8 +243,10 @@ export function JobPage() {
           <div>
             <dt className="text-xs text-ink-muted">Last Event</dt>
             <dd className="text-sm text-ink">
-              {lastEvent ? formatMonthDay(lastEvent.eventDate) : '—'}
-              {lastEvent?.note && <span className="block text-ink-muted">{lastEvent.note}</span>}
+              {opportunity.lastEventDate ? formatMonthDay(opportunity.lastEventDate) : '—'}
+              {opportunity.lastEventLabel && (
+                <span className="block text-ink-muted">{opportunity.lastEventLabel}</span>
+              )}
             </dd>
           </div>
           <Field label="Added" value={opportunity.createdAt ? formatFullDate(opportunity.createdAt.slice(0, 10)) : null} />
@@ -260,27 +264,42 @@ export function JobPage() {
         )}
       </div>
 
-      {/* Round card timeline — newest first (ST-7). */}
+      {/* Combined timeline (ST-24): interviews keep their round cards; contact
+          events interleave chronologically. Upcoming first, then history. */}
       <div className="mt-6 flex items-center justify-between">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">Rounds</h2>
-        <button
-          type="button"
-          onClick={() => setAddingRound(true)}
-          className="rounded-md bg-blue-fg px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
-        >
-          + Add Next Up
-        </button>
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">Timeline</h2>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setAddingEvent(true)}
+            className="rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface"
+          >
+            + Add event
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddingRound(true)}
+            className="rounded-md bg-blue-fg px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
+          >
+            + Add Next Up
+          </button>
+        </div>
       </div>
 
-      <div className="mt-3 space-y-3">
-        {rounds.length === 0 && (
-          <p className="rounded-lg border border-dashed border-line bg-white p-6 text-sm text-ink-muted">
-            No rounds yet. Add the next interview to start the timeline.
+      <div className="mt-3">
+        {timelineQuery.isPending ? (
+          <p className="rounded-lg border border-line bg-white p-6 text-sm text-ink-muted">Loading timeline…</p>
+        ) : timelineQuery.isError ? (
+          <p className="rounded-lg border border-line bg-white p-6 text-sm text-red-fg">
+            Could not load the timeline. Please try refreshing.
           </p>
+        ) : (
+          <Timeline
+            items={timelineQuery.data ?? []}
+            rounds={rounds}
+            onEditEvent={(event) => setEditingEvent(event)}
+          />
         )}
-        {rounds.map((round) => (
-          <RoundCard key={round.id} round={round} />
-        ))}
       </div>
 
       {/* Saved job description copy (ST-7). */}
@@ -293,6 +312,16 @@ export function JobPage() {
       )}
       {addingRound && (
         <AddRoundDialog opportunityId={opportunity.id} onClose={() => setAddingRound(false)} />
+      )}
+      {addingEvent && (
+        <EventDialog opportunityId={opportunity.id} onClose={() => setAddingEvent(false)} />
+      )}
+      {editingEvent && (
+        <EventDialog
+          opportunityId={opportunity.id}
+          event={editingEvent}
+          onClose={() => setEditingEvent(null)}
+        />
       )}
     </div>
   );

@@ -164,10 +164,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/opportunities/{id}/contact-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListContactEvents"];
+        put?: never;
+        post: operations["CreateContactEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/contact-events/{eventId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["UpdateContactEvent"];
+        post?: never;
+        delete: operations["DeleteContactEvent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/opportunities/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ContactEventRow: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            opportunityId: number | string;
+            eventDate: string;
+            type: string;
+            direction: string;
+            summary: null | string;
+            createdAt: string;
+        };
+        CreateContactEventRequest: {
+            eventDate: null | string;
+            type: null | string;
+            direction: null | string;
+            summary: null | string;
+        };
         CreateOpportunityRequest: {
             company: null | string;
             jobTitle: null | string;
@@ -232,10 +297,10 @@ export interface components {
             jobUrl: null | string;
             closedReason: null | string;
             createdAt: string;
-            lastEventDate: string;
-            lastEventNote: string;
+            lastEventDate: null | string;
+            lastEventLabel: null | string;
             /** Format: int64 */
-            daysWaiting: number | string;
+            daysWaiting: null | number | string;
             /** Format: int64 */
             lastCompletedRound: number | string;
         };
@@ -285,17 +350,38 @@ export interface components {
             status: null | string;
             closedReason: null | string;
         };
+        TimelineRow: {
+            kind: string;
+            /** Format: int64 */
+            sourceId: number | string;
+            /** Format: int64 */
+            opportunityId: number | string;
+            at: string;
+            label: string;
+            type: null | string;
+            direction: null | string;
+            summary: null | string;
+            state: null | string;
+            isLastEvent: boolean;
+            isUpcoming: boolean;
+        };
+        UpdateContactEventRequest: {
+            eventDate?: null | string;
+            type?: null | string;
+            direction?: null | string;
+            summary?: null | string;
+        };
         UpdateOpportunityRequest: {
-            closedReason: null | string;
-            company: null | string;
-            jobTitle: null | string;
-            workMode: null | string;
-            priority: null | string;
-            payValue: null | string;
-            payLabel: null | string;
-            nextStepText: null | string;
-            nextStepDate: null | string;
-            jobUrl: null | string;
+            closedReason?: null | string;
+            company?: null | string;
+            jobTitle?: null | string;
+            workMode?: null | string;
+            priority?: null | string;
+            payValue?: null | string;
+            payLabel?: null | string;
+            nextStepText?: null | string;
+            nextStepDate?: null | string;
+            jobUrl?: null | string;
         };
         UpdateRoundRequest: {
             name: null | string;
@@ -833,6 +919,171 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ListContactEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactEventRow"][];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CreateContactEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContactEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactEventRow"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UpdateContactEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                eventId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContactEventRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactEventRow"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DeleteContactEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                eventId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRow"][];
+                };
             };
             /** @description Not Found */
             404: {

@@ -35,10 +35,10 @@ function countdownBadge(round: RoundRow): { text: string; tone: string } | null 
 
 function durationBadge(round: RoundRow): string | null {
   if (round.durationMin == null) return null;
-  if (round.durationMin <= 0) return `${round.durationMin} min`;
-  if (round.durationMin >= 360) return `${Math.round(round.durationMin / 60)}h`;
-  if (round.durationMin >= 60) return `${round.durationMin} min`;
-  return `${round.durationMin} min`;
+  const minutes = Number(round.durationMin);
+  if (minutes <= 0) return `${minutes} min`;
+  if (minutes >= 360) return `${Math.round(minutes / 60)}h`;
+  return `${minutes} min`;
 }
 
 function Line({ label, value }: { label: string; value: string | null | undefined }) {
@@ -51,7 +51,7 @@ function Line({ label, value }: { label: string; value: string | null | undefine
   );
 }
 
-export function RoundCard({ round }: { round: RoundRow }) {
+export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /** ST-24: this round drives the grid's Last Event. */ isLastEvent?: boolean }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [debrief, setDebrief] = useState({
@@ -66,6 +66,7 @@ export function RoundCard({ round }: { round: RoundRow }) {
     void queryClient.invalidateQueries({ queryKey: ['opportunity'] });
     void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
     void queryClient.invalidateQueries({ queryKey: ['events'] });
+    void queryClient.invalidateQueries({ queryKey: ['timeline'] });
   };
 
   const complete = useMutation({
@@ -111,6 +112,7 @@ export function RoundCard({ round }: { round: RoundRow }) {
 
   const badge = countdownBadge(round);
   const completed = round.state === 'completed';
+  const cancelled = round.state === 'cancelled';
 
   return (
     <article className="rounded-lg border border-line bg-white p-4">
@@ -137,12 +139,21 @@ export function RoundCard({ round }: { round: RoundRow }) {
               {durationBadge(round)}
             </span>
           )}
+          {isLastEvent && (
+            <span className="rounded-full bg-amber-bg px-2 py-0.5 text-[10px] font-medium text-amber-fg">
+              Last event
+            </span>
+          )}
           <span
             className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              completed ? 'bg-surface text-ink-muted' : 'bg-blue-bg text-blue-fg'
+              cancelled
+                ? 'bg-red-bg text-red-fg'
+                : completed
+                  ? 'bg-surface text-ink-muted'
+                  : 'bg-blue-bg text-blue-fg'
             }`}
           >
-            {completed ? `Completed ${round.completedAt ?? ''}`.trim() : 'Next Up'}
+            {cancelled ? 'Cancelled' : completed ? `Completed ${round.completedAt ?? ''}`.trim() : 'Next Up'}
           </span>
         </div>
       </div>
@@ -261,7 +272,7 @@ export function RoundCard({ round }: { round: RoundRow }) {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {!completed && (
+        {!completed && !cancelled && (
           <button
             type="button"
             onClick={() => {
@@ -285,9 +296,9 @@ export function RoundCard({ round }: { round: RoundRow }) {
           onClick={() => setEditing(true)}
           className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface"
         >
-          {completed ? 'Edit' : 'Reschedule'}
+          {completed || cancelled ? 'Edit' : 'Reschedule'}
         </button>
-        {!completed && (
+        {!completed && !cancelled && (
           <button
             type="button"
             onClick={() => {

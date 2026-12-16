@@ -1,0 +1,467 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using StageTracker.Api;
+using Xunit;
+using Dapper;
+
+// The API's Database connection string is a process-wide static, so integration
+// tests re-initialise it against a fresh temp file per test/class. Pure-logic
+// tests never touch it; disabling parallelisation keeps that guarantee simple.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+namespace StageTracker.Api.Tests;
+
+/// <summary>ST-24 pure Last Event rules with an injected "now".</summary>
+public class LastEventLogicTests
+{
+    private static readonly DateTime Now = new(2026, 12, 15, 12, 0, 0);
+
+    private static RoundTiming Round(long id, string scheduledAt, string state = "completed", string? name = "Final panel", long number = 4)
+        => new(id, number, name, state, scheduledAt);
+
+    private static ContactEventTiming Event(long id, string date, string direction = "Inbound", string type = "Email", string? summary = "Email from Emma Ryan")
+        => new(id, date, type, direction, summary);
+
+    [Fact]
+    public void InboundEventNewerThanLastInterviewWins()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(7, "2026-12-12", summary: "Email from Emma Ryan")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("event", winner.Kind);
+        Assert.Equal(7, winner.SourceId);
+        Assert.Equal("Email from Emma Ryan", winner.Label);
+        Assert.Equal(3, LastEventLogic.DaysWaiting(winner, Now));
+    }
+
+    [Fact]
+    public void OutboundEventIsIgnored()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(7, "2026-12-14", direction: "Outbound", summary: "Chris checked in")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("interview", winner.Kind);
+        Assert.Equal(4, LastEventLogic.DaysWaiting(winner, Now));
+    }
+
+    [Fact]
+    public void FutureInterviewIsIgnoredUntilItsTimePasses()
+    {
+        var rounds = new[]
+        {
+            Round(1, "2026-12-15T08:30", name: "CEO interview", number: 1),
+            Round(2, "2026-12-16T09:00", state: "next_up", name: "Team interview", number: 2),
+        };
+
+        var before = LastEventLogic.ComputeWinner(rounds, [], Now);
+        Assert.NotNull(before);
+        Assert.Equal(1, before.SourceId);
+
+        var atStart = LastEventLogic.ComputeWinner(rounds, [], new DateTime(2026, 12, 16, 9, 0, 0));
+        Assert.NotNull(atStart);
+        Assert.Equal(2, atStart.SourceId);
+
+        var after = LastEventLogic.ComputeWinner(rounds, [], new DateTime(2026, 12, 16, 10, 0, 0));
+        Assert.NotNull(after);
+        Assert.Equal("Team interview", after.Label);
+        Assert.Equal(0, LastEventLogic.DaysWaiting(after, new DateTime(2026, 12, 16, 10, 0, 0)));
+    }
+
+    [Fact]
+    public void CancelledInterviewIsIgnored()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [
+                Round(1, "2026-12-11T13:00"),
+                Round(2, "2026-12-14T10:00", state: "cancelled", name: "Cancelled panel"),
+            ],
+            [],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal(1, winner.SourceId);
+    }
+
+    [Fact]
+    public void NoQualifyingItemsGivesBlank()
+    {
+        Assert.Null(LastEventLogic.ComputeWinner([], [], Now));
+        Assert.Null(LastEventLogic.DaysWaiting(null, Now));
+
+        // Only an outbound event and a future interview: still blank.
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-20T10:00", state: "next_up")],
+            [Event(2, "2026-12-14", direction: "Outbound")],
+            Now);
+        Assert.Null(winner);
+    }
+
+    [Fact]
+    public void FutureInboundEventIsIgnored()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(9, "2026-12-18", summary: "Scheduled email")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("interview", winner.Kind);
+    }
+
+    [Fact]
+    public void DaysWaitingMath()
+    {
+        var winner = LastEventLogic.ComputeWinner([Round(1, "2026-12-11T13:00")], [], Now);
+        Assert.Equal(4, LastEventLogic.DaysWaiting(winner, Now));
+
+        var today = LastEventLogic.ComputeWinner([Round(1, "2026-12-15T08:00")], [], Now);
+        Assert.Equal(0, LastEventLogic.DaysWaiting(today, Now));
+    }
+
+    [Fact]
+    public void TieOnSameInstantPrefersInterview()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(3, "2026-12-12T10:00")],
+            [Event(9, "2026-12-12T10:00")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("interview", winner.Kind);
+    }
+
+    [Fact]
+    public void TimelineMergesSortsAndFlagsWinner()
+    {
+        var rounds = new[]
+        {
+            Round(1, "2026-12-11T13:00", name: "Final panel"),
+            Round(2, "2026-12-18T10:00", state: "next_up", name: "Future interview"),
+            Round(3, "2026-12-10T10:00", state: "cancelled", name: "Cancelled interview"),
+        };
+        var events = new[]
+        {
+            Event(5, "2026-12-12", summary: "Email from Emma Ryan"),
+            Event(6, "2026-12-13", direction: "Outbound", summary: "Chris checked in"),
+            Event(7, "2026-12-20", summary: "Future inbound"),
+        };
+
+        var timeline = LastEventLogic.BuildTimeline(42, rounds, events, Now);
+
+        // Upcoming soonest-first, then history newest-first (outbound latest, but it
+        // does not drive Last Event — the Dec 12 inbound email does).
+        Assert.Equal(
+            [("interview", 2L), ("event", 7L), ("event", 6L), ("event", 5L), ("interview", 1L), ("interview", 3L)],
+            timeline.Select(row => (row.Kind, row.SourceId)).ToList());
+
+        Assert.True(timeline[0].IsUpcoming);
+        Assert.True(timeline[1].IsUpcoming);
+        Assert.False(timeline[2].IsUpcoming);
+
+        var flagged = timeline.Where(row => row.IsLastEvent).ToList();
+        Assert.Single(flagged);
+        Assert.Equal("event", flagged[0].Kind);
+        Assert.Equal(5, flagged[0].SourceId);
+
+        var cancelled = Assert.Single(timeline, row => row.SourceId == 3 && row.Kind == "interview");
+        Assert.Equal("cancelled", cancelled.State);
+        Assert.False(cancelled.IsLastEvent);
+    }
+}
+
+/// <summary>ST-24 integration: endpoints + temp SQLite database.</summary>
+public class LastEventIntegrationTests : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private readonly string _dbPath;
+
+    public LastEventIntegrationTests()
+    {
+        _dbPath = Path.Combine(Path.GetTempPath(), $"stagetracker-st24-{Guid.NewGuid():N}.db");
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Database:Path"] = _dbPath })
+            .Build();
+        Database.Initialize(configuration);
+    }
+
+    public void Dispose()
+    {
+        try { File.Delete(_dbPath); } catch { /* best effort */ }
+    }
+
+    private static string At(DateTime value) => value.ToString("yyyy-MM-ddTHH:mm");
+
+    private static string DaysAgo(int days, int hour = 10)
+        => At(DateTime.Now.Date.AddDays(-days).AddHours(hour));
+
+    private static string DaysFromNow(int days, int hour = 10)
+        => At(DateTime.Now.Date.AddDays(days).AddHours(hour));
+
+    private static long InsertOpportunity(string company = "TestCo")
+    {
+        using var db = Database.OpenConnection();
+        return db.ExecuteScalar<long>(
+            "INSERT INTO opportunity (company, job_title) VALUES (@company, 'Engineer'); SELECT last_insert_rowid();",
+            new { company });
+    }
+
+    private static void InsertRound(long opportunityId, long number, string name, string state, string scheduledAt)
+    {
+        using var db = Database.OpenConnection();
+        db.Execute(
+            """
+            INSERT INTO round (opportunity_id, round_number, name, state, scheduled_at, phone)
+            VALUES (@opportunityId, @number, @name, @state, @scheduledAt, '555-0100')
+            """,
+            new { opportunityId, number, name, state, scheduledAt });
+    }
+
+    private static long InsertRoundReturningId(long opportunityId, long number, string name, string state, string scheduledAt)
+    {
+        using var db = Database.OpenConnection();
+        return db.ExecuteScalar<long>(
+            """
+            INSERT INTO round (opportunity_id, round_number, name, state, scheduled_at, phone)
+            VALUES (@opportunityId, @number, @name, @state, @scheduledAt, '555-0100');
+            SELECT last_insert_rowid();
+            """,
+            new { opportunityId, number, name, state, scheduledAt });
+    }
+
+    private static void InsertLegacyLog(long opportunityId, string note, string type = "note")
+    {
+        using var db = Database.OpenConnection();
+        db.Execute(
+            "INSERT INTO event (opportunity_id, event_date, note, type) VALUES (@opportunityId, @date, @note, @type)",
+            new { opportunityId, date = Database.Today(), note, type });
+    }
+
+    private static async Task<(int Status, string Body)> ExecuteAsync(IResult result)
+    {
+        // Typed results (Created<T>, ValidationProblem) resolve a few services
+        // (TimeProvider, JSON options) from the request services.
+        var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>(
+                Microsoft.Extensions.Options.Options.Create(new Microsoft.AspNetCore.Http.Json.JsonOptions()))
+            .BuildServiceProvider();
+
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            Response = { Body = new MemoryStream() },
+        };
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body, Encoding.UTF8, leaveOpen: true);
+        return (context.Response.StatusCode, await reader.ReadToEndAsync());
+    }
+
+    private static async Task<OpportunityRow> GetOpportunityAsync(long id)
+    {
+        var (status, body) = await ExecuteAsync(Endpoints.GetOpportunity((int)id));
+        Assert.Equal(200, status);
+        return JsonSerializer.Deserialize<OpportunityRow>(body, JsonOptions)!;
+    }
+
+    [Fact]
+    public async Task ImportScenario_RealInterviewDateWinsOverImportDayLogEntries()
+    {
+        var opportunityId = InsertOpportunity("NMI-like");
+        InsertRound(opportunityId, 1, "Recruiter screen", "completed", DaysAgo(7, 13));
+        InsertRound(opportunityId, 2, "Final panel", "completed", DaysAgo(4, 13));
+
+        // Bulk-import noise: created/scheduled log entries stamped "today".
+        InsertLegacyLog(opportunityId, "Added");
+        InsertLegacyLog(opportunityId, "Interview 2 scheduled", "round_scheduled");
+
+        var row = await GetOpportunityAsync(opportunityId);
+
+        Assert.Equal(DateTime.Now.Date.AddDays(-4).ToString("yyyy-MM-dd"), row.LastEventDate);
+        Assert.Equal("Final panel", row.LastEventLabel);
+        Assert.Equal(4, row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task InboundContactEventWinsOutboundDoesNot_AndDeleteReverts()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Onsite final", "completed", DaysAgo(10));
+
+        var (outboundStatus, _) = await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(DaysAgo(5), "Email", "Outbound", "Chris checked in")));
+        Assert.Equal(201, outboundStatus);
+
+        var afterOutbound = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Onsite final", afterOutbound.LastEventLabel);
+        Assert.Equal(10, afterOutbound.DaysWaiting);
+
+        var (inboundStatus, inboundBody) = await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(DaysAgo(2), "email", "inbound", "Email from Emma Ryan")));
+        Assert.Equal(201, inboundStatus);
+        var created = JsonSerializer.Deserialize<ContactEventRow>(inboundBody, JsonOptions)!;
+        Assert.Equal("Email", created.Type);
+        Assert.Equal("Inbound", created.Direction);
+
+        var afterInbound = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Email from Emma Ryan", afterInbound.LastEventLabel);
+        Assert.Equal(2, afterInbound.DaysWaiting);
+
+        var (deleteStatus, _) = await ExecuteAsync(ContactEventEndpoints.DeleteContactEvent((int)created.Id));
+        Assert.Equal(204, deleteStatus);
+
+        var afterDelete = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Onsite final", afterDelete.LastEventLabel);
+    }
+
+    [Fact]
+    public async Task PastNextUpCounts_UntilSoftCancelled()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "First", "completed", DaysAgo(12));
+        var secondRoundId = InsertRoundReturningId(opportunityId, 2, "Second", "next_up", DaysAgo(2));
+
+        var beforeCancel = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Second", beforeCancel.LastEventLabel);
+
+        var (cancelStatus, _) = await ExecuteAsync(RoundEndpoints.CancelRound((int)secondRoundId));
+        Assert.Equal(204, cancelStatus);
+
+        using (var db = Database.OpenConnection())
+        {
+            var state = db.QuerySingle<string>(
+                "SELECT state FROM round WHERE id = @id", new { id = secondRoundId });
+            Assert.Equal("cancelled", state);
+        }
+
+        var afterCancel = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("First", afterCancel.LastEventLabel);
+        Assert.Equal(12, afterCancel.DaysWaiting);
+
+        // A cancelled round can no longer be completed.
+        var (completeStatus, _) = await ExecuteAsync(RoundEndpoints.CompleteRound((int)secondRoundId));
+        Assert.Equal(400, completeStatus);
+    }
+
+    [Fact]
+    public async Task NoQualifyingItemsGivesBlankLastEventAndDays()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertLegacyLog(opportunityId, "Added");
+        InsertRound(opportunityId, 1, "Future interview", "next_up", DaysFromNow(2));
+
+        var (_, outboundBody) = await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(DaysAgo(1), "Call", "Outbound", "Left a voicemail")));
+        Assert.False(string.IsNullOrWhiteSpace(outboundBody));
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Null(row.LastEventDate);
+        Assert.Null(row.LastEventLabel);
+        Assert.Null(row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task ContactEventCrudValidatesAndUpdates()
+    {
+        var opportunityId = InsertOpportunity();
+
+        Assert.Equal(400, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId, new CreateContactEventRequest(DaysAgo(1), "Pigeon", "Inbound", "hi")))).Status);
+        Assert.Equal(400, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId, new CreateContactEventRequest(DaysAgo(1), "Email", "Sideways", "hi")))).Status);
+        Assert.Equal(400, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId, new CreateContactEventRequest("not-a-date", "Email", "Inbound", "hi")))).Status);
+        Assert.Equal(404, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            999999, new CreateContactEventRequest(DaysAgo(1), "Email", "Inbound", "hi")))).Status);
+
+        var (createStatus, createBody) = await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId, new CreateContactEventRequest(DaysAgo(3), "Call", "Outbound", "Initial call")));
+        Assert.Equal(201, createStatus);
+        var created = JsonSerializer.Deserialize<ContactEventRow>(createBody, JsonOptions)!;
+
+        var (updateStatus, updateBody) = await ExecuteAsync(ContactEventEndpoints.UpdateContactEvent(
+            (int)created.Id,
+            new UpdateContactEventRequest(EventDate: DaysAgo(1), Type: "Text", Direction: "Inbound", Summary: "Text from recruiter")));
+        Assert.Equal(200, updateStatus);
+        var updated = JsonSerializer.Deserialize<ContactEventRow>(updateBody, JsonOptions)!;
+        Assert.Equal("Text", updated.Type);
+        Assert.Equal("Inbound", updated.Direction);
+        Assert.Equal("Text from recruiter", updated.Summary);
+
+        Assert.Equal(404, (await ExecuteAsync(
+            ContactEventEndpoints.UpdateContactEvent(999999, new UpdateContactEventRequest(Summary: "x")))).Status);
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Text from recruiter", row.LastEventLabel);
+        Assert.Equal(1, row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task TimelineEndpointMergesBothSources()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Past panel", "completed", DaysAgo(6));
+        InsertRound(opportunityId, 2, "Future panel", "next_up", DaysFromNow(3));
+
+        await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId, new CreateContactEventRequest(DaysAgo(2), "Email", "Inbound", "Email from Emma Ryan")));
+        await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId, new CreateContactEventRequest(DaysAgo(1), "Email", "Outbound", "Chris checked in")));
+
+        var (status, body) = await ExecuteAsync(ContactEventEndpoints.GetTimeline((int)opportunityId));
+        Assert.Equal(200, status);
+        var timeline = JsonSerializer.Deserialize<List<TimelineRow>>(body, JsonOptions)!;
+
+        Assert.Equal(4, timeline.Count);
+        Assert.Equal(("interview", "Future panel"), (timeline[0].Kind, timeline[0].Label));
+        Assert.True(timeline[0].IsUpcoming);
+        Assert.Equal(("event", "Chris checked in"), (timeline[1].Kind, timeline[1].Label));
+        Assert.Equal(("event", "Email from Emma Ryan"), (timeline[2].Kind, timeline[2].Label));
+        Assert.True(timeline[2].IsLastEvent);
+        Assert.Equal(("interview", "Past panel"), (timeline[3].Kind, timeline[3].Label));
+        Assert.Single(timeline, item => item.IsLastEvent);
+    }
+
+    [Fact]
+    public async Task ClosedGridOrdersByLastEventNewestFirstWithBlankLast()
+    {
+        var older = InsertOpportunity("OlderCo");
+        InsertRound(older, 1, "Old interview", "completed", DaysAgo(9));
+        var newer = InsertOpportunity("NewerCo");
+        InsertRound(newer, 1, "New interview", "completed", DaysAgo(1));
+        var blank = InsertOpportunity("BlankCo");
+
+        using (var db = Database.OpenConnection())
+        {
+            db.Execute(
+                "UPDATE opportunity SET status = 'rejected', closed_reason = 'No' WHERE id IN (@older, @newer, @blank)",
+                new { older, newer, blank });
+        }
+
+        var (status, body) = await ExecuteAsync(Endpoints.ListOpportunities("closed"));
+        Assert.Equal(200, status);
+        var rows = JsonSerializer.Deserialize<List<OpportunityRow>>(body, JsonOptions)!
+            .Where(row => row.Id == older || row.Id == newer || row.Id == blank)
+            .ToList();
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(newer, rows[0].Id);
+        Assert.Equal(older, rows[1].Id);
+        Assert.Null(rows[2].LastEventDate);
+        Assert.Null(rows[2].DaysWaiting);
+    }
+}

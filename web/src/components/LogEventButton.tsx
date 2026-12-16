@@ -3,21 +3,28 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type OpportunityRow } from '../api/client';
 import { todayIso } from '../lib/grid';
 
-const QUICK_NOTES = [
-  'Interview done',
-  'Recruiter replied',
-  'I followed up',
-  'Still deciding',
-  'Scheduled next round',
+const TYPES = ['Email', 'Call', 'Text', 'LinkedIn', 'Other'] as const;
+const DIRECTIONS = ['Inbound', 'Outbound'] as const;
+
+const QUICK_NOTES: { label: string; type: string; direction: string }[] = [
+  { label: 'Recruiter replied', type: 'Email', direction: 'Inbound' },
+  { label: 'I followed up', type: 'Email', direction: 'Outbound' },
+  { label: 'Recruiter called', type: 'Call', direction: 'Inbound' },
 ];
 
 const fieldClass =
   'w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg';
 
-/** Spec section 5: "+ Log event" popover — date defaults to today, quick-pick notes stay editable. */
+/** ST-24: "+ Log event" popover now logs a real contact event (type + direction +
+ *  summary), replacing the legacy free-text note that no longer drives Last Event.
+ *  Inbound events reset Days Waiting; outbound ones are history only. The optional
+ *  next-step refresh is kept via the opportunity update endpoint. */
 export function LogEventButton({ row }: { row: OpportunityRow }) {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const [date, setDate] = useState(todayIso());
+  const [time, setTime] = useState('');
+  const [type, setType] = useState<string>('Email');
+  const [direction, setDirection] = useState<string>('Inbound');
   const [note, setNote] = useState('');
   const [nextStepText, setNextStepText] = useState('');
   const [nextStepDate, setNextStepDate] = useState('');
@@ -25,16 +32,25 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
   const queryClient = useQueryClient();
 
   const save = useMutation({
-    mutationFn: () =>
-      api.logEvent(row.id, {
-        date,
-        note,
-        nextStepText: nextStepText.trim() === '' ? null : nextStepText.trim(),
-        nextStepDate: nextStepDate === '' ? null : nextStepDate,
-      }),
+    mutationFn: async () => {
+      await api.createContactEvent(row.id, {
+        eventDate: time ? `${date}T${time}` : date,
+        type,
+        direction,
+        summary: note.trim() === '' ? null : note.trim(),
+      });
+      if (nextStepText.trim() !== '' || nextStepDate !== '') {
+        await api.updateOpportunity(row.id, {
+          nextStepText: nextStepText.trim() === '' ? null : nextStepText.trim(),
+          nextStepDate: nextStepDate === '' ? null : nextStepDate,
+        });
+      }
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
-      void queryClient.invalidateQueries({ queryKey: ['opportunity', row.id] });
+      void queryClient.invalidateQueries({ queryKey: ['opportunity', String(row.id)] });
+      void queryClient.invalidateQueries({ queryKey: ['timeline', String(row.id)] });
+      void queryClient.invalidateQueries({ queryKey: ['contact-events'] });
       close();
     },
   });
@@ -42,7 +58,7 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
   function open(event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const width = 320;
-    const height = 300;
+    const height = 460;
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
     const top =
       rect.bottom + height + 8 < window.innerHeight
@@ -50,6 +66,9 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
         : Math.max(8, rect.top - height - 6);
     setPosition({ left, top });
     setDate(todayIso());
+    setTime('');
+    setType('Email');
+    setDirection('Inbound');
     setNote('');
     setNextStepText('');
     setNextStepDate('');
@@ -87,7 +106,7 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
         <>
           <div className="fixed inset-0 z-40" onMouseDown={close} aria-hidden />
           <form
-            className="fixed z-50 w-80 rounded-lg border border-line bg-white p-4"
+            className="fixed z-50 w-80 rounded-lg border border-line bg-white p-4 max-h-[calc(100vh-16px)] overflow-y-auto"
             style={{ left: position.left, top: position.top }}
             onSubmit={(event) => {
               event.preventDefault();
@@ -107,19 +126,74 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
               </button>
             </div>
 
-            <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-date-${row.id}`}>
-              Date
-            </label>
-            <input
-              id={`ev-date-${row.id}`}
-              type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-              className={`${fieldClass} mb-3`}
-            />
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-date-${row.id}`}>
+                  Date
+                </label>
+                <input
+                  id={`ev-date-${row.id}`}
+                  type="date"
+                  value={date}
+                  onChange={(event) => setDate(event.target.value)}
+                  className={fieldClass}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-time-${row.id}`}>
+                  Time (optional)
+                </label>
+                <input
+                  id={`ev-time-${row.id}`}
+                  type="time"
+                  value={time}
+                  onChange={(event) => setTime(event.target.value)}
+                  className={fieldClass}
+                />
+              </div>
+            </div>
+            {fieldErrors.eventDate && <p className="mb-2 text-xs text-red-fg">{fieldErrors.eventDate[0]}</p>}
+
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-type-${row.id}`}>
+                  Type
+                </label>
+                <select
+                  id={`ev-type-${row.id}`}
+                  value={type}
+                  onChange={(event) => setType(event.target.value)}
+                  className={fieldClass}
+                >
+                  {TYPES.map((candidate) => (
+                    <option key={candidate} value={candidate}>{candidate}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-direction-${row.id}`}>
+                  Direction
+                </label>
+                <select
+                  id={`ev-direction-${row.id}`}
+                  value={direction}
+                  onChange={(event) => setDirection(event.target.value)}
+                  className={fieldClass}
+                >
+                  {DIRECTIONS.map((candidate) => (
+                    <option key={candidate} value={candidate}>
+                      {candidate === 'Inbound' ? 'Inbound — from them' : 'Outbound — from me'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="mb-3 text-xs text-ink-muted">
+              Inbound resets days waiting; outbound check-ins are history only.
+            </p>
 
             <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-note-${row.id}`}>
-              Note
+              Summary (optional)
             </label>
             <input
               id={`ev-note-${row.id}`}
@@ -129,20 +203,21 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
               placeholder="What happened?"
               className={fieldClass}
             />
-            {fieldErrors.note && <p className="mt-1 text-xs text-red-fg">{fieldErrors.note[0]}</p>}
 
             <div className="mt-2 flex flex-wrap gap-1.5">
               {QUICK_NOTES.map((quick) => (
                 <button
-                  key={quick}
+                  key={quick.label}
                   type="button"
                   onClick={() => {
-                    setNote(quick);
+                    setNote(quick.label);
+                    setType(quick.type);
+                    setDirection(quick.direction);
                     noteRef.current?.focus();
                   }}
                   className="rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-muted hover:bg-surface hover:text-ink"
                 >
-                  {quick}
+                  {quick.label}
                 </button>
               ))}
             </div>

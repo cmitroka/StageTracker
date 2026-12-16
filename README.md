@@ -39,8 +39,9 @@ npm run gen:api     # writes src/api/schema.d.ts from /openapi/v1.json
 ## Tests / checks
 
 ```bash
-dotnet build server/StageTracker.Api   # API compiles
-cd web && npm run build                # type-checks and bundles the client
+dotnet build server/StageTracker.Api                              # API compiles
+dotnet test server/StageTracker.Api.Tests                         # ST-24 Last Event/timeline rules + integration
+cd web && npm run build                                           # type-checks and bundles the client
 ```
 
 ## Layout
@@ -49,6 +50,9 @@ cd web && npm run build                # type-checks and bundles the client
 server/StageTracker.Api/
   Database.cs      # schema (spec §10), PRAGMA foreign_keys, v_grid, seed data
   Endpoints.cs     # /api/settings, /api/opportunities
+  Rounds.cs        # /api/opportunities/{id}/rounds, /api/rounds/{id} (soft-cancel: ST-24)
+  ContactEvents.cs # ST-24 contact events CRUD + GET /api/opportunities/{id}/timeline
+  LastEvent.cs     # ST-24 pure Last Event / days-waiting / timeline rules
   Program.cs       # CORS, OpenAPI, route wiring
 web/src/
   api/client.ts    # typed fetch wrappers over the generated schema
