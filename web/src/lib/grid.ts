@@ -1,8 +1,39 @@
 import type { OpportunityRow, SettingsRow } from '../api/client';
 
 export type Chip = 'all' | 'attention' | 'offers' | 'stalled' | 'expired';
-export type SortKey = 'daysWaiting' | 'priority' | 'nextStepDate' | 'company';
+export type SortKey =
+  | 'company'
+  | 'stage'
+  | 'initialContactDate'
+  | 'nextStepDate'
+  | 'lastEventDate'
+  | 'daysWaiting'
+  | 'priority';
+export type SortDirection = 'asc' | 'desc';
+export interface SortState {
+  key: SortKey;
+  direction: SortDirection;
+}
 export type Tone = 'neutral' | 'amber' | 'red';
+
+/** ST-25: direction applied on the first click of a column — preserves the
+ *  ordering semantics the old Sort dropdown had, extended naturally. */
+export const NATURAL_SORT_DIRECTION: Record<SortKey, SortDirection> = {
+  company: 'asc',
+  stage: 'asc',
+  initialContactDate: 'asc',
+  nextStepDate: 'asc',
+  lastEventDate: 'desc',
+  daysWaiting: 'desc',
+  priority: 'asc',
+};
+
+/** Header click: same column reverses direction; a new column starts at its natural direction. */
+export function nextSortState(current: SortState, key: SortKey): SortState {
+  return current.key === key
+    ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' }
+    : { key, direction: NATURAL_SORT_DIRECTION[key] };
+}
 
 const DAY_MS = 86_400_000;
 
@@ -74,37 +105,88 @@ export function filterRows(rows: OpportunityRow[], chip: Chip, settings: Setting
 
 const priorityRank: Record<string, number> = { A: 0, B: 1, C: 2 };
 
-/** Offer rows are always pinned to the top; the chosen key orders the rest. */
-export function sortRows(rows: OpportunityRow[], key: SortKey): OpportunityRow[] {
+/** Longest-waiting first; blank (null) days waiting sinks below an explicit 0. */
+function byDaysWaitingDesc(a: OpportunityRow, b: OpportunityRow): number {
+  return (waitingDays(b) ?? -1) - (waitingDays(a) ?? -1);
+}
+
+/** Date ascending with missing dates last in BOTH directions. */
+function compareDatesNullsLast(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  direction: SortDirection,
+): number {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const compared = a.localeCompare(b);
+  return direction === 'asc' ? compared : -compared;
+}
+
+/** Ascending value comparison for a key; direction and null placement applied by the caller. */
+function compareByKey(a: OpportunityRow, b: OpportunityRow, key: SortKey): number {
+  switch (key) {
+    case 'company':
+      return a.company.localeCompare(b.company) || a.jobTitle.localeCompare(b.jobTitle);
+    case 'stage':
+      return Number(a.lastCompletedRound ?? 0) - Number(b.lastCompletedRound ?? 0);
+    case 'priority':
+      return (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9);
+    case 'initialContactDate':
+    case 'nextStepDate':
+    case 'lastEventDate':
+      // Handled in sortRows (nulls-last needs the direction).
+      return 0;
+    case 'daysWaiting':
+      return 0;
+  }
+}
+
+/**
+ * ST-25: sorts by the chosen column/direction. Offer rows stay pinned to the
+ * top (sorted among themselves by the same key); missing dates/days sink last
+ * in both directions; remaining ties break by longest waiting first.
+ */
+export function sortRows(rows: OpportunityRow[], key: SortKey, direction: SortDirection): OpportunityRow[] {
   const offers = rows.filter((row) => row.status === 'offer');
   const rest = rows.filter((row) => row.status !== 'offer');
 
-  // Blank (null) days waiting sinks below an explicit 0, matching the server order.
-  const byDaysWaiting = (a: OpportunityRow, b: OpportunityRow) =>
-    (waitingDays(b) ?? -1) - (waitingDays(a) ?? -1);
-
-  rest.sort((a, b) => {
+  const compare = (a: OpportunityRow, b: OpportunityRow): number => {
+    let compared: number;
     switch (key) {
-      case 'daysWaiting':
-        return byDaysWaiting(a, b);
-      case 'priority':
-        return (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) || byDaysWaiting(a, b);
+      case 'initialContactDate':
+        compared = compareDatesNullsLast(a.initialContactDate, b.initialContactDate, direction);
+        break;
       case 'nextStepDate':
-        return compareNextStepDate(a, b) || byDaysWaiting(a, b);
-      case 'company':
-        return a.company.localeCompare(b.company) || byDaysWaiting(a, b);
+        compared = compareDatesNullsLast(a.nextStepDate, b.nextStepDate, direction);
+        break;
+      case 'lastEventDate':
+        compared = compareDatesNullsLast(a.lastEventDate, b.lastEventDate, direction);
+        break;
+      case 'daysWaiting': {
+        const aDays = waitingDays(a);
+        const bDays = waitingDays(b);
+        // Missing values sink last in both directions (as with dates above).
+        compared =
+          aDays === null && bDays === null
+            ? 0
+            : aDays === null
+              ? 1
+              : bDays === null
+                ? -1
+                : direction === 'asc'
+                  ? aDays - bDays
+                  : bDays - aDays;
+        break;
+      }
+      default:
+        compared = compareByKey(a, b, key);
+        if (direction === 'desc') compared = -compared;
     }
-  });
+    return compared || byDaysWaitingDesc(a, b);
+  };
 
-  return [...offers.sort(byDaysWaiting), ...rest];
-}
-
-/** Dates come first, ascending; rows without a date follow (they are never overdue). */
-function compareNextStepDate(a: OpportunityRow, b: OpportunityRow): number {
-  if (!a.nextStepDate && !b.nextStepDate) return 0;
-  if (!a.nextStepDate) return 1;
-  if (!b.nextStepDate) return -1;
-  return a.nextStepDate.localeCompare(b.nextStepDate);
+  return [...offers.sort(compare), ...rest.sort(compare)];
 }
 
 /** Spec section 3: four segments, filled = rounds reached. Offers fill the bar green. */

@@ -2,16 +2,21 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type OpportunityRow } from '../api/client';
-import { daysSince, formatMonthDay } from '../lib/grid';
+import { daysSince, formatMonthDay, nextSortState, sortRows, type SortKey, type SortState } from '../lib/grid';
+import { SortableHeader } from './SortableHeader';
 import { StatusPill } from './StatusPill';
 
 const th = 'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-ink-muted';
 const td = 'px-3 py-3 align-top';
 
-/** Spec section 4: the muted Closed grid with an editable Reason/Note and Reopen. */
+/** Spec section 4: the muted Closed grid with an editable Reason/Note and Reopen.
+ *  ST-25: headers sort locally, opening in the server's Last Event newest-first order. */
 export function ClosedGrid({ rows }: { rows: OpportunityRow[] }) {
   const closedCount = rows.length;
-  
+  const [sortState, setSortState] = useState<SortState>({ key: 'lastEventDate', direction: 'desc' });
+  const sortedRows = sortRows(rows, sortState.key, sortState.direction);
+  const onSort = (key: SortKey) => setSortState((current) => nextSortState(current, key));
+
   return (
     <div className="rounded-lg border border-line bg-surface/60 opacity-80">
       <div className="border-b border-line px-4 py-2 text-xs font-medium uppercase tracking-wide text-ink-muted">
@@ -37,18 +42,18 @@ export function ClosedGrid({ rows }: { rows: OpportunityRow[] }) {
           <table className="w-full min-w-[860px] border-collapse text-sm">
             <thead>
               <tr className="border-b border-line">
-                <th className={th}>Company / Job</th>
+                <SortableHeader label="Company / Job" sortKey="company" sortState={sortState} onSort={onSort} className={th} />
                 <th className={th}>Outcome</th>
-                <th className={th}>Last Stage Reached</th>
-                <th className={th}>Initial Contact</th>
-                <th className={th}>Last Event</th>
-                <th className={th}>Days Since</th>
+                <SortableHeader label="Last Stage Reached" sortKey="stage" sortState={sortState} onSort={onSort} className={th} />
+                <SortableHeader label="Initial Contact" sortKey="initialContactDate" sortState={sortState} onSort={onSort} className={th} />
+                <SortableHeader label="Last Event" sortKey="lastEventDate" sortState={sortState} onSort={onSort} className={th} />
+                <SortableHeader label="Days Since" sortKey="daysWaiting" sortState={sortState} onSort={onSort} className={th} />
                 <th className={th}>Reason / Note</th>
                 <th className={th} />
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {sortedRows.map((row) => (
                 <tr key={row.id} className="border-b border-line last:border-0">
                   <td className={td}>
                     <Link to={`/jobs/${row.id}`} className="block hover:underline">

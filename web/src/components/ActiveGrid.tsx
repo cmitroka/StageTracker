@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
 import type { OpportunityRow, SettingsRow } from '../api/client';
-import { formatMonthDay, isOffer } from '../lib/grid';
+import { formatMonthDay, isOffer, type SortKey, type SortState } from '../lib/grid';
 import { DaysWaitingCell } from './DaysWaitingCell';
 import { LogEventButton } from './LogEventButton';
+import { SortableHeader } from './SortableHeader';
 import { StageCell } from './StageCell';
 import { StatusMenu } from './StatusMenu';
 import { StatusPill } from './StatusPill';
@@ -30,8 +31,19 @@ const offerBadge: Record<string, string> = {
 const th = 'px-2.5 py-2 text-left text-xs font-medium uppercase tracking-wide text-ink-muted';
 const td = 'px-2.5 py-3 align-top';
 
-/** Spec section 3: the Active grid. Contact and Log event arrive with ST-11 and ST-5. */
-export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; settings: SettingsRow }) {
+/** Spec section 3: the Active grid. Contact and Log event arrive with ST-11 and ST-5.
+ *  ST-25: sortable headers are controlled by the parent (GridPage sort state). */
+export function ActiveGrid({
+  rows,
+  settings,
+  sortState,
+  onSort,
+}: {
+  rows: OpportunityRow[];
+  settings: SettingsRow;
+  sortState: SortState;
+  onSort: (key: SortKey) => void;
+}) {
   if (rows.length === 0) {
     return (
       <div className="rounded-lg border border-line bg-white px-4 py-10 text-center text-sm text-ink-muted">
@@ -61,13 +73,13 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
         </colgroup>
         <thead>
           <tr className="border-b border-line bg-surface">
-            <th className={th}>Company / Job</th>
-            <th className={th}>Stage</th>
-            <th className={`${th} hidden xl:table-cell`}>Initial Contact</th>
-            <th className={th}>Next Step</th>
-            <th className={th}>Last Event</th>
-            <th className={th}>Days Waiting</th>
-            <th className={th}>Priority</th>
+            <SortableHeader label="Company / Job" sortKey="company" sortState={sortState} onSort={onSort} className={th} />
+            <SortableHeader label="Stage" sortKey="stage" sortState={sortState} onSort={onSort} className={th} />
+            <SortableHeader label="Initial Contact" sortKey="initialContactDate" sortState={sortState} onSort={onSort} className={`${th} hidden xl:table-cell`} />
+            <SortableHeader label="Next Step" sortKey="nextStepDate" sortState={sortState} onSort={onSort} className={th} />
+            <SortableHeader label="Last Event" sortKey="lastEventDate" sortState={sortState} onSort={onSort} className={th} />
+            <SortableHeader label="Days Waiting" sortKey="daysWaiting" sortState={sortState} onSort={onSort} className={th} />
+            <SortableHeader label="Priority" sortKey="priority" sortState={sortState} onSort={onSort} className={th} />
             <th className={`${th} hidden xl:table-cell`}>Pay</th>
             <th className={th}>Status</th>
             <th className={th}>Actions</th>
