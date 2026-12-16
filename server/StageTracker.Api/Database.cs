@@ -27,6 +27,7 @@ public static class Database
 
         using var connection = OpenConnection();
         connection.Execute(Schema);
+        EnsureArchivedStatusSupported(connection);
         EnsureCancelledStateSupported(connection);
         // (Re)created after the possible table rebuild above, which must drop it first.
         connection.Execute(GridViewSql);
@@ -53,9 +54,69 @@ public static class Database
     public static string Today() => DateTime.Now.ToString("yyyy-MM-dd");
 
     /// <summary>
+    /// ST-20 added 'archived' to the status CHECK. CREATE TABLE IF NOT EXISTS never
+    /// revisits a table that already exists, so a pre-ST-20 database would keep
+    /// rejecting 'archived' writes. SQLite cannot alter a CHECK, so rebuild the
+    /// table with the new constraint and copy the rows across. Foreign keys are
+    /// disabled for the rebuild so dropping the parent cannot cascade-delete
+    /// children (events, rounds, ...); they are re-enabled afterwards. The
+    /// v_grid view is dropped first (SQLite refuses to drop a table a view
+    /// depends on) and recreated by Initialize right after this returns.
+    /// </summary>
+    private static void EnsureArchivedStatusSupported(SqliteConnection connection)
+    {
+        var sql = connection.QuerySingleOrDefault<string?>(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'opportunity'");
+        if (sql is null || sql.Contains("'archived'"))
+        {
+            return;
+        }
+
+        connection.Execute("PRAGMA foreign_keys = OFF");
+        try
+        {
+            using var transaction = connection.BeginTransaction();
+            connection.Execute(
+                """
+                CREATE TABLE opportunity_new (
+                  id INTEGER PRIMARY KEY,
+                  company TEXT NOT NULL,
+                  job_title TEXT NOT NULL,
+                  work_mode TEXT CHECK (work_mode IN ('remote','hybrid','onsite')),
+                  priority TEXT NOT NULL DEFAULT 'B' CHECK (priority IN ('A','B','C')),
+                  status TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active','offer','rejected','withdrew','ghosted','archived')),
+                  next_step_text TEXT,
+                  next_step_date TEXT,
+                  pay_value TEXT,
+                  pay_label TEXT CHECK (pay_label IN ('posted','ask','offer')),
+                  job_url TEXT,
+                  closed_reason TEXT,
+                  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO opportunity_new
+                  (id, company, job_title, work_mode, priority, status, next_step_text,
+                   next_step_date, pay_value, pay_label, job_url, closed_reason, created_at)
+                SELECT id, company, job_title, work_mode, priority, status, next_step_text,
+                       next_step_date, pay_value, pay_label, job_url, closed_reason, created_at
+                FROM opportunity;
+                DROP VIEW IF EXISTS v_grid;
+                DROP TABLE opportunity;
+                ALTER TABLE opportunity_new RENAME TO opportunity;
+                """,
+                transaction: transaction);
+            transaction.Commit();
+        }
+        finally
+        {
+            connection.Execute("PRAGMA foreign_keys = ON");
+        }
+    }
+
+    /// <summary>
     /// ST-24: rounds are soft-cancelled (state 'cancelled') instead of deleted, so a
     /// cancelled interview stays visible in the timeline history while never driving
-    /// Last Event or the grid Next Step. Same rebuild dance as earlier status-table rebuilds:
+    /// Last Event or the grid Next Step. Same rebuild dance as the archived status:
     /// CREATE TABLE IF NOT EXISTS never revisits the CHECK on an existing table.
     /// </summary>
     private static void EnsureCancelledStateSupported(SqliteConnection connection)
@@ -119,7 +180,7 @@ public static class Database
           work_mode TEXT CHECK (work_mode IN ('remote','hybrid','onsite')),
           priority TEXT NOT NULL DEFAULT 'B' CHECK (priority IN ('A','B','C')),
           status TEXT NOT NULL DEFAULT 'active'
-            CHECK (status IN ('active','offer','rejected','withdrew','ghosted')),
+            CHECK (status IN ('active','offer','rejected','withdrew','ghosted','archived')),
           next_step_text TEXT,
           next_step_date TEXT,
           pay_value TEXT,
@@ -204,7 +265,7 @@ public static class Database
         INSERT OR IGNORE INTO setting (key, value) VALUES ('amber_days', '5'), ('red_days', '10');
         """;
 
-    /// <summary>Grid read model view. Kept separate from Schema so a table
+    /// <summary>Grid read model view. Kept separate from Schema so the ST-20 table
     /// rebuild can drop and recreate it around the rebuild (see Initialize).</summary>
     private const string GridViewSql = """
         DROP VIEW IF EXISTS v_grid;
