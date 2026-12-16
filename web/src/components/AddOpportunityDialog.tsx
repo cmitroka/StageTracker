@@ -14,6 +14,7 @@ const schema = z.object({
   payLabel: z.enum(['', 'posted', 'ask', 'offer']),
   nextStepText: z.string().trim(),
   nextStepDate: z.string(),
+  initialContactDate: z.string(),
   jobUrl: z
     .string()
     .trim()
@@ -31,6 +32,7 @@ const defaults: FormValues = {
   payLabel: '',
   nextStepText: '',
   nextStepDate: '',
+  initialContactDate: '',
   jobUrl: '',
 };
 
@@ -50,6 +52,7 @@ function toRequest(values: FormValues): CreateOpportunityRequest {
     payLabel: blank(values.payLabel) as CreateOpportunityRequest['payLabel'],
     nextStepText: blank(values.nextStepText),
     nextStepDate: blank(values.nextStepDate),
+    initialContactDate: blank(values.initialContactDate),
     jobUrl: blank(values.jobUrl),
   };
 }
@@ -189,6 +192,21 @@ export function AddOpportunityDialog({ onClose }: { onClose: () => void }) {
                 Next step date
               </label>
               <input id="nextStepDate" type="date" className={fieldClass} {...register('nextStepDate')} />
+            </div>
+
+            <div>
+              <label className={labelClass} htmlFor="initialContactDate">
+                Initial contact date
+              </label>
+              <input
+                id="initialContactDate"
+                type="date"
+                className={fieldClass}
+                {...register('initialContactDate')}
+              />
+              {errors.initialContactDate && (
+                <p className="mt-1 text-xs text-red-fg">{errors.initialContactDate.message}</p>
+              )}
             </div>
 
             <div className="col-span-2">

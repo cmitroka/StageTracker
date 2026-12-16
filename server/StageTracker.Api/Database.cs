@@ -29,6 +29,7 @@ public static class Database
         connection.Execute(Schema);
         EnsureArchivedStatusSupported(connection);
         EnsureCancelledStateSupported(connection);
+        EnsureInitialContactDateColumn(connection);
         // (Re)created after the possible table rebuild above, which must drop it first.
         connection.Execute(GridViewSql);
 
@@ -171,6 +172,24 @@ public static class Database
         }
     }
 
+    /// <summary>
+    /// ST-21: initial contact date is a plain nullable column, so existing databases
+    /// just gain it via ALTER TABLE (no rebuild). Runs after the archived/cancelled
+    /// rebuilds above — they copy an explicit column list that predates it — and
+    /// before v_grid is recreated, since the view selects the new column.
+    /// </summary>
+    private static void EnsureInitialContactDateColumn(SqliteConnection connection)
+    {
+        var columns = connection.Query<(int Cid, string Name, string Type)>(
+            "PRAGMA table_info(opportunity)");
+        if (columns.Any(column => column.Name == "initial_contact_date"))
+        {
+            return;
+        }
+
+        connection.Execute("ALTER TABLE opportunity ADD COLUMN initial_contact_date TEXT");
+    }
+
     /// <summary>Schema from spec section 10, made idempotent with IF NOT EXISTS.</summary>
     private const string Schema = """
         CREATE TABLE IF NOT EXISTS opportunity (
@@ -183,6 +202,7 @@ public static class Database
             CHECK (status IN ('active','offer','rejected','withdrew','ghosted','archived')),
           next_step_text TEXT,
           next_step_date TEXT,
+          initial_contact_date TEXT,
           pay_value TEXT,
           pay_label TEXT CHECK (pay_label IN ('posted','ask','offer')),
           job_url TEXT,
@@ -273,6 +293,7 @@ public static class Database
         SELECT
           o.id, o.company, o.job_title, o.work_mode, o.priority, o.status,
           o.pay_value, o.pay_label, o.job_url, o.closed_reason, o.created_at,
+          o.initial_contact_date,
           -- Spec section 13: while a Next Up exists the grid Next Step shows the earliest one
           -- ("Interview 4 · Hiring manager · Thu Dec 18, 2:00 PM"); cancelling restores the
           -- stored text automatically because the derivation simply stops applying.
@@ -310,9 +331,9 @@ public static class Database
     {
         const string insertOpportunity = """
             INSERT INTO opportunity
-              (company, job_title, work_mode, priority, status, next_step_text, next_step_date, pay_value, pay_label, job_url, created_at)
+              (company, job_title, work_mode, priority, status, next_step_text, next_step_date, initial_contact_date, pay_value, pay_label, job_url, created_at)
             VALUES
-              (@Company, @JobTitle, @WorkMode, @Priority, @Status, @NextStepText, @NextStepDate, @PayValue, @PayLabel, @JobUrl, @CreatedAt);
+              (@Company, @JobTitle, @WorkMode, @Priority, @Status, @NextStepText, @NextStepDate, @InitialContactDate, @PayValue, @PayLabel, @JobUrl, @CreatedAt);
             SELECT last_insert_rowid();
             """;
 
@@ -336,6 +357,7 @@ public static class Database
             Status = "active",
             NextStepText = "Scheduling round 3",
             NextStepDate = (string?)null,
+            InitialContactDate = today.AddDays(-11).ToString("yyyy-MM-dd"),
             PayValue = "$165k",
             PayLabel = "posted",
             JobUrl = "https://example.com/northwind/senior-frontend",
@@ -354,6 +376,7 @@ public static class Database
             Status = "active",
             NextStepText = "Recruiter screen",
             NextStepDate = today.AddDays(3).ToString("yyyy-MM-dd"),
+            InitialContactDate = (string?)null,
             PayValue = "$140k",
             PayLabel = "ask",
             JobUrl = "https://example.com/cobalt/product-designer",
@@ -373,6 +396,7 @@ public static class Database
             Status = "offer",
             NextStepText = "Reviewing offer",
             NextStepDate = today.AddDays(5).ToString("yyyy-MM-dd"),
+            InitialContactDate = today.AddDays(-20).ToString("yyyy-MM-dd"),
             PayValue = "$185k + equity",
             PayLabel = "offer",
             JobUrl = "https://example.com/lumen/staff-engineer",

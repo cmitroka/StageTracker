@@ -23,7 +23,10 @@ public record OpportunityRow(
     string? LastEventDate,
     string? LastEventLabel,
     long? DaysWaiting,
-    long LastCompletedRound);
+    long LastCompletedRound,
+    // ST-21: stored initial contact date, nulled at read time when it is not before
+    // the first actual round (see LastEventLogic.VisibleInitialContactDate).
+    string? InitialContactDate);
 
 public record SettingsRow(int AmberDays, int RedDays);
 
@@ -36,7 +39,8 @@ public record CreateOpportunityRequest(
     string? NextStepDate,
     string? PayValue,
     string? PayLabel,
-    string? JobUrl);
+    string? JobUrl,
+    string? InitialContactDate);
 
 public record LogEventRequest(string? Date, string? Note, string? NextStepText, string? NextStepDate);
 
@@ -54,7 +58,8 @@ public record UpdateOpportunityRequest(
     string? PayLabel = null,
     string? NextStepText = null,
     string? NextStepDate = null,
-    string? JobUrl = null);
+    string? JobUrl = null,
+    string? InitialContactDate = null);
 
 public record EventRow(long Id, string EventDate, string Note, string Type);
 
@@ -101,7 +106,8 @@ public static class Endpoints
           CAST('' AS TEXT) AS LastEventLabel,
           -- -1 sentinel (a CAST of NULL infers byte[] in Dapper; real values are >= 0).
           CAST(-1 AS INTEGER) AS DaysWaiting,
-          CAST(COALESCE(CAST(o.last_completed_round AS INTEGER), 0) AS INTEGER) AS LastCompletedRound
+          CAST(COALESCE(CAST(o.last_completed_round AS INTEGER), 0) AS INTEGER) AS LastCompletedRound,
+          CAST(COALESCE(o.initial_contact_date, '') AS TEXT) AS InitialContactDate
         FROM v_grid o
         """;
 
@@ -253,6 +259,13 @@ public static class Endpoints
             errors["payLabel"] = ["Must be posted, ask or offer."];
         }
 
+        if (!string.IsNullOrWhiteSpace(request.InitialContactDate)
+            && !DateTime.TryParseExact(request.InitialContactDate.Trim(), "yyyy-MM-dd", null,
+                System.Globalization.DateTimeStyles.None, out _))
+        {
+            errors["initialContactDate"] = ["Use the format yyyy-MM-dd."];
+        }
+
         if (errors.Count > 0)
         {
             return Results.ValidationProblem(errors);
@@ -265,10 +278,10 @@ public static class Endpoints
             """
             INSERT INTO opportunity
               (company, job_title, work_mode, priority, status, next_step_text, next_step_date,
-               pay_value, pay_label, job_url, created_at)
+               initial_contact_date, pay_value, pay_label, job_url, created_at)
             VALUES
               (@Company, @JobTitle, @WorkMode, @Priority, 'active', @NextStepText, @NextStepDate,
-               @PayValue, @PayLabel, @JobUrl, @CreatedAt);
+               @InitialContactDate, @PayValue, @PayLabel, @JobUrl, @CreatedAt);
             SELECT last_insert_rowid();
             """,
             new
@@ -279,6 +292,9 @@ public static class Endpoints
                 Priority = request.Priority ?? "B",
                 request.NextStepText,
                 request.NextStepDate,
+                InitialContactDate = string.IsNullOrWhiteSpace(request.InitialContactDate)
+                    ? null
+                    : request.InitialContactDate.Trim(),
                 request.PayValue,
                 request.PayLabel,
                 request.JobUrl,
@@ -432,6 +448,13 @@ public static class Endpoints
         {
             errors["nextStepDate"] = ["Use the format yyyy-MM-dd."];
         }
+        if (request.InitialContactDate is not null
+            && request.InitialContactDate != string.Empty
+            && !DateTime.TryParseExact(request.InitialContactDate.Trim(), "yyyy-MM-dd", null,
+                System.Globalization.DateTimeStyles.None, out _))
+        {
+            errors["initialContactDate"] = ["Use the format yyyy-MM-dd."];
+        }
         if (request.JobUrl is not null
             && request.JobUrl.Trim() != string.Empty
             && (!Uri.TryCreate(request.JobUrl.Trim(), UriKind.Absolute, out var uri)
@@ -478,6 +501,7 @@ public static class Endpoints
         SetText("pay_label", request.PayLabel);
         SetText("next_step_text", request.NextStepText);
         SetText("next_step_date", request.NextStepDate);
+        SetText("initial_contact_date", request.InitialContactDate);
         SetText("job_url", request.JobUrl);
 
         if (sets.Count > 0)
@@ -540,13 +564,15 @@ public static class Endpoints
             LastEventDate = row.LastEventDate is "" ? null : row.LastEventDate,
             LastEventLabel = row.LastEventLabel is "" ? null : row.LastEventLabel,
             DaysWaiting = row.DaysWaiting is -1 ? null : row.DaysWaiting,
+            InitialContactDate = row.InitialContactDate is "" ? null : row.InitialContactDate,
         };
 
     /// <summary>
     /// ST-24: computes Last Event / Days Waiting at read time from each opportunity's
     /// rounds and contact events (LastEventLogic). One batched fetch per table rather
     /// than a query per row. Editing or deleting a round/contact event is therefore
-    /// reflected on the very next read.
+    /// reflected on the very next read. ST-21: the same round fetch also decides
+    /// whether the stored initial contact date precedes the first actual round.
     /// </summary>
     private static List<OpportunityRow> WithLastEvents(
         SqliteConnection db, List<OpportunityRow> rows, DateTime now)
@@ -584,8 +610,9 @@ public static class Endpoints
 
         return rows.Select(row =>
         {
+            var roundsForRow = roundsByOpportunity.TryGetValue(row.Id, out var rounds) ? rounds : [];
             var winner = LastEventLogic.ComputeWinner(
-                roundsByOpportunity.TryGetValue(row.Id, out var rounds) ? rounds : [],
+                roundsForRow,
                 eventsByOpportunity.TryGetValue(row.Id, out var contactEvents) ? contactEvents : [],
                 now);
 
@@ -594,6 +621,10 @@ public static class Endpoints
                 LastEventDate = winner?.At.ToString("yyyy-MM-dd"),
                 LastEventLabel = winner?.Label,
                 DaysWaiting = LastEventLogic.DaysWaiting(winner, now),
+                // ST-21: surface the stored initial contact date only when it is
+                // before the first actual (non-cancelled) round.
+                InitialContactDate = LastEventLogic.VisibleInitialContactDate(
+                    row.InitialContactDate, roundsForRow),
             };
         }).ToList();
     }
