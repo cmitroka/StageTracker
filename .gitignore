@@ -9,6 +9,7 @@ server/StageTracker.Api/*.db-wal
 # Node
 node_modules/
 web/dist/
+web/test-results/
 *.local
 
 # Editors / OS
