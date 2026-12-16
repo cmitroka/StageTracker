@@ -25,11 +25,6 @@ const offerBadge: Record<string, string> = {
   offer: 'Deal',
 };
 
-const exportData: Record<string, string> = {
-  csv: 'text/csv',
-  xml: 'application/xml',
-};
-
 const th = 'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-ink-muted';
 const td = 'px-3 py-3 align-top';
 
@@ -102,9 +97,9 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
                 {row.lastEventDate ? (
                   <>
                     <div className="text-ink">{formatMonthDay(row.lastEventDate)}</div>
-                    {row.lastEventNote && (
+                    {row.lastEventLabel && (
                       <div className="mt-0.5 max-w-[160px] truncate text-xs text-ink-muted">
-                        {row.lastEventNote}
+                        {row.lastEventLabel}
                       </div>
                     )}
                   </>

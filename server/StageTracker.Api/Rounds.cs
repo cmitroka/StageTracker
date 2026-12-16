@@ -329,8 +329,10 @@ public static class RoundEndpoints
         return Results.Ok(ReadRound(db, roundId));
     }
 
-    /// <summary>Spec section 13: cancelling a Next Up removes it; the stored Next Step is untouched
-    /// because the grid derives its Next Step from the earliest Next Up.</summary>
+    /// <summary>Spec section 13 / ST-24: cancelling a Next Up soft-cancels it
+    /// (state 'cancelled') so it stays on the timeline marked cancelled, while the
+    /// stored Next Step is untouched because the grid derives its Next Step from the
+    /// earliest Next Up and Last Event ignores cancelled rounds.</summary>
     internal static IResult CancelRound(int roundId)
     {
         using var db = Database.OpenConnection();
@@ -352,7 +354,8 @@ public static class RoundEndpoints
         using var transaction = db.BeginTransaction();
         db.Execute("DELETE FROM event WHERE round_id = @roundId AND type = 'round_scheduled'",
             new { roundId }, transaction);
-        db.Execute("DELETE FROM round WHERE id = @roundId", new { roundId }, transaction);
+        db.Execute("UPDATE round SET state = 'cancelled' WHERE id = @roundId",
+            new { roundId }, transaction);
         transaction.Commit();
 
         return Results.NoContent();
@@ -375,6 +378,14 @@ public static class RoundEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]>
             {
                 ["state"] = ["This round is already completed."]
+            });
+        }
+
+        if (current.State == "cancelled")
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["state"] = ["A cancelled round cannot be completed."]
             });
         }
 
@@ -414,6 +425,14 @@ public static class RoundEndpoints
         if (round is null)
         {
             return Results.NotFound();
+        }
+
+        if (round.State == "cancelled")
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["state"] = ["This round was cancelled."]
+            });
         }
 
         var job = db.QuerySingle<(string Company, string JobTitle)>(
@@ -543,7 +562,7 @@ public static class RoundEndpoints
         }
 
         // Spec ST-8: at least one of video_url / address / phone (schema CHECK for next_up).
-        if (state != "completed"
+        if (state is not ("completed" or "cancelled")
             && string.IsNullOrWhiteSpace(videoUrl)
             && string.IsNullOrWhiteSpace(address)
             && string.IsNullOrWhiteSpace(phone))

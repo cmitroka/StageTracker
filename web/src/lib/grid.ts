@@ -33,9 +33,14 @@ export function daysUntil(iso: string): number {
   return Math.round((parseIso(iso).getTime() - parseIso(todayIso()).getTime()) / DAY_MS);
 }
 
-export function waitingDays(row: OpportunityRow): number {
+/** ST-24: null means no Last Event yet, so there is nothing to count waiting from. */
+export function waitingDays(row: OpportunityRow): number | null {
   if (typeof row.daysWaiting === 'number') return row.daysWaiting;
-  return row.lastEventDate ? daysSince(row.lastEventDate) : 0;
+  if (typeof row.daysWaiting === 'string' && row.daysWaiting !== '') {
+    const parsed = Number(row.daysWaiting);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return row.lastEventDate ? daysSince(row.lastEventDate.slice(0, 10)) : null;
 }
 
 export function waitingTone(days: number, settings: SettingsRow): Tone {
@@ -46,7 +51,8 @@ export function waitingTone(days: number, settings: SettingsRow): Tone {
 
 /** Spec section 3: amber waiting, or a Next Step date within 2 days. A missing date is never overdue. */
 export function needsAttention(row: OpportunityRow, settings: SettingsRow): boolean {
-  if (waitingDays(row) >= settings.amberDays) return true;
+  const days = waitingDays(row);
+  if (days !== null && days >= settings.amberDays) return true;
   if (row.nextStepDate && daysUntil(row.nextStepDate) <= 2) return true;
   return false;
 }
@@ -58,9 +64,9 @@ export function filterRows(rows: OpportunityRow[], chip: Chip, settings: Setting
     case 'offers':
       return rows.filter((row) => row.status === 'offer');
     case 'stalled':
-      return rows.filter((row) => waitingDays(row) >= settings.redDays);
+      return rows.filter((row) => (waitingDays(row) ?? -1) >= settings.redDays);
     case 'expired':
-      return rows.filter((row) => row.status === 'offer' && waitingDays(row) >= settings.redDays * 2);
+      return rows.filter((row) => row.status === 'offer' && (waitingDays(row) ?? -1) >= settings.redDays * 2);
     case 'attention':
       return rows.filter((row) => needsAttention(row, settings));
   }
@@ -73,7 +79,9 @@ export function sortRows(rows: OpportunityRow[], key: SortKey): OpportunityRow[]
   const offers = rows.filter((row) => row.status === 'offer');
   const rest = rows.filter((row) => row.status !== 'offer');
 
-  const byDaysWaiting = (a: OpportunityRow, b: OpportunityRow) => waitingDays(b) - waitingDays(a);
+  // Blank (null) days waiting sinks below an explicit 0, matching the server order.
+  const byDaysWaiting = (a: OpportunityRow, b: OpportunityRow) =>
+    (waitingDays(b) ?? -1) - (waitingDays(a) ?? -1);
 
   rest.sort((a, b) => {
     switch (key) {
@@ -110,7 +118,21 @@ export function isOffer(row: OpportunityRow): boolean {
 }
 
 export function formatMonthDay(iso: string): string {
-  return parseIso(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return parseIso(iso.slice(0, 10)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** "2026-12-16T09:00" (or a bare date) → "Thu Dec 16, 2026 · 9:00 AM". */
+export function formatDateTime(iso: string): string {
+  const datePart = iso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return iso;
+  const date = parseIso(datePart);
+  const day = date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const timePart = iso.slice(11, 16);
+  if (!/^\d{2}:\d{2}$/.test(timePart)) return day;
+  const [hours, minutes] = timePart.split(':').map(Number);
+  const suffix = (hours ?? 0) >= 12 ? 'PM' : 'AM';
+  const hour12 = (hours ?? 0) % 12 === 0 ? 12 : (hours ?? 0) % 12;
+  return `${day} · ${hour12}:${String(minutes ?? 0).padStart(2, '0')} ${suffix}`;
 }
 
 export function formatFullDate(iso: string): string {

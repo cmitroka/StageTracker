@@ -18,9 +18,11 @@ public record OpportunityRow(
     string? JobUrl,
     string? ClosedReason,
     string CreatedAt,
-    string LastEventDate,
-    string LastEventNote,
-    long DaysWaiting,
+    // ST-24: null when nothing qualifies (no past round and no past inbound contact
+    // event); DaysWaiting is likewise null rather than 0 in that case.
+    string? LastEventDate,
+    string? LastEventLabel,
+    long? DaysWaiting,
     long LastCompletedRound);
 
 public record SettingsRow(int AmberDays, int RedDays);
@@ -68,6 +70,10 @@ public static class Endpoints
     /// Every expression column is wrapped in an explicit CAST: without one, SQLite reports no
     /// declared type, and on an empty result set (e.g. an empty Closed grid) Microsoft.Data.Sqlite
     /// cannot infer a value type either, so Dapper receives byte[] and fails to materialize.
+    /// Nullable expression columns (NextStepText/NextStepDate come from COALESCEs in v_grid)
+    /// additionally coalesce to '' — a CAST of NULL still reads back as byte[] when the first
+    /// row read has no next step (e.g. single-row reads via ReadRow, or a grid whose first row
+    /// is null-next-step) — and NormalizeRow maps '' back to null so the API contract is unchanged.
     /// </summary>
     private const string SelectGridRow = """
         SELECT
@@ -79,18 +85,20 @@ public static class Endpoints
           o.status AS Status,
           CAST(CASE WHEN o.last_completed_round IS NULL THEN 'Initial'
                ELSE 'Interview ' || o.last_completed_round END AS TEXT) AS Stage,
-          o.next_step_text AS NextStepText,
-          o.next_step_date AS NextStepDate,
+          CAST(COALESCE(o.next_step_text, '') AS TEXT) AS NextStepText,
+          CAST(COALESCE(o.next_step_date, '') AS TEXT) AS NextStepDate,
           o.pay_value AS PayValue,
           o.pay_label AS PayLabel,
           o.job_url AS JobUrl,
           o.closed_reason AS ClosedReason,
           o.created_at AS CreatedAt,
-          CAST(COALESCE(o.last_event_date, '') AS TEXT) AS LastEventDate,
-          CAST(COALESCE((SELECT e.note FROM event e
-             WHERE e.opportunity_id = o.id
-             ORDER BY e.event_date DESC, e.id DESC LIMIT 1), '') AS TEXT) AS LastEventNote,
-          CAST(COALESCE(o.days_waiting, 0) AS INTEGER) AS DaysWaiting,
+          -- ST-24 placeholders: WithLastEvents overwrites these from rounds + contact
+          -- events (LastEventLogic) before any row leaves the API. Typed literals keep
+          -- Dapper's empty-set inference safe exactly like the coalesced columns above.
+          CAST('' AS TEXT) AS LastEventDate,
+          CAST('' AS TEXT) AS LastEventLabel,
+          -- -1 sentinel (a CAST of NULL infers byte[] in Dapper; real values are >= 0).
+          CAST(-1 AS INTEGER) AS DaysWaiting,
           CAST(COALESCE(CAST(o.last_completed_round AS INTEGER), 0) AS INTEGER) AS LastCompletedRound
         FROM v_grid o
         """;
@@ -158,23 +166,6 @@ public static class Endpoints
         var statuses = closed ? ClosedStatuses : ActiveStatuses;
         var where = $"WHERE o.status IN ({statuses})";
 
-        // Spec section 3: offers pinned, then longest waiting. Section 4: Last Event, newest first.
-        // ST-8: a Next Up due within 7 days lifts its row above the waiting list (soonest first).
-        var order = closed
-            ? "ORDER BY o.last_event_date DESC, o.id DESC"
-            : """
-              ORDER BY (o.status = 'offer') DESC,
-                CASE WHEN EXISTS (
-                  SELECT 1 FROM round r
-                  WHERE r.opportunity_id = o.id AND r.state = 'next_up'
-                    AND date(r.scheduled_at) <= date('now', 'localtime', '+7 days'))
-                  THEN 0 ELSE 1 END,
-                COALESCE((SELECT MIN(r.scheduled_at) FROM round r
-                  WHERE r.opportunity_id = o.id AND r.state = 'next_up'
-                    AND date(r.scheduled_at) <= date('now', 'localtime', '+7 days')), '9999-12-31'),
-                o.days_waiting DESC, o.id DESC
-              """;
-
         using var db = Database.OpenConnection();
 
         // Dapper builds its row deserializer before reading a single row. On an empty result set
@@ -188,10 +179,34 @@ public static class Endpoints
             return Results.Ok(new List<OpportunityRow>());
         }
 
-        var rows = db.Query<OpportunityRow>(
-            SelectGridRow + "\n" + where + "\n" + order);
+        // No SQL ORDER BY: ST-24 Last Event / Days Waiting are computed in C#
+        // (WithLastEvents) and the historical ordering below is applied in memory.
+        // Spec section 3: offers pinned, then longest waiting. Section 4: Last Event,
+        // newest first. ST-8: a Next Up due within 7 days lifts its row above the
+        // waiting list (soonest first).
+        var rows = db.Query<OpportunityRow>(SelectGridRow + "\n" + where)
+            .Select(NormalizeRow)
+            .ToList();
 
-        return Results.Ok(rows.ToList());
+        var now = DateTime.Now;
+        var enriched = WithLastEvents(db, rows, now);
+        var dueSoon = DueSoonByOpportunity(db, rows, now);
+
+        var ordered = closed
+            ? enriched
+                .OrderBy(row => row.LastEventDate is null ? 1 : 0)
+                .ThenByDescending(row => row.LastEventDate)
+                .ThenByDescending(row => row.Id)
+            : enriched
+                .OrderBy(row => row.Status == "offer" ? 0 : 1)
+                .ThenBy(row => dueSoon.TryGetValue(row.Id, out var due) && due is not null ? 0 : 1)
+                .ThenBy(row => dueSoon.TryGetValue(row.Id, out var due) && due is not null
+                    ? due.Value
+                    : DateTime.MaxValue)
+                .ThenByDescending(row => row.DaysWaiting ?? -1)
+                .ThenByDescending(row => row.Id);
+
+        return Results.Ok(ordered.ToList());
     }
 
     internal static IResult GetOpportunity(int id)
@@ -202,11 +217,7 @@ public static class Endpoints
             return Results.NotFound();
         }
 
-        var row = db.QuerySingle<OpportunityRow>(
-            SelectGridRow + "\n WHERE o.id = @id",
-            new { id });
-
-        return Results.Ok(row);
+        return Results.Ok(ReadRow(db, id));
     }
 
     internal static IResult CreateOpportunity(CreateOpportunityRequest request)
@@ -278,9 +289,7 @@ public static class Endpoints
 
         transaction.Commit();
 
-        var row = db.QuerySingle<OpportunityRow>(
-            SelectGridRow + "\n WHERE o.id = @id",
-            new { id });
+        var row = ReadRow(db, (int)id);
 
         return Results.Created($"/api/opportunities/{row.Id}", row);
     }
@@ -507,7 +516,109 @@ public static class Endpoints
     }
 
     private static OpportunityRow ReadRow(SqliteConnection db, int id)
-        => db.QuerySingle<OpportunityRow>(SelectGridRow + "\n WHERE o.id = @id", new { id });
+    {
+        var row = NormalizeRow(db.QuerySingle<OpportunityRow>(
+            SelectGridRow + "\n WHERE o.id = @id", new { id }));
+        return WithLastEvents(db, [row], DateTime.Now)[0];
+    }
+
+    /// <summary>SelectGridRow coalesces nullable next-step columns to '' (see its comment);
+    /// map '' back to null so clients still see null for "no next step". The ST-24
+    /// Last Event placeholders are ''/NULL as well and are overwritten by WithLastEvents.</summary>
+    private static OpportunityRow NormalizeRow(OpportunityRow row)
+        => row with
+        {
+            NextStepText = row.NextStepText is "" ? null : row.NextStepText,
+            NextStepDate = row.NextStepDate is "" ? null : row.NextStepDate,
+            LastEventDate = row.LastEventDate is "" ? null : row.LastEventDate,
+            LastEventLabel = row.LastEventLabel is "" ? null : row.LastEventLabel,
+            DaysWaiting = row.DaysWaiting is -1 ? null : row.DaysWaiting,
+        };
+
+    /// <summary>
+    /// ST-24: computes Last Event / Days Waiting at read time from each opportunity's
+    /// rounds and contact events (LastEventLogic). One batched fetch per table rather
+    /// than a query per row. Editing or deleting a round/contact event is therefore
+    /// reflected on the very next read.
+    /// </summary>
+    private static List<OpportunityRow> WithLastEvents(
+        SqliteConnection db, List<OpportunityRow> rows, DateTime now)
+    {
+        if (rows.Count == 0) return rows;
+
+        var ids = rows.Select(row => row.Id).ToList();
+
+        var roundsByOpportunity = db.Query<(long OpportunityId, long Id, long RoundNumber, string? Name, string State, string? ScheduledAt)>(
+            """
+            SELECT opportunity_id AS OpportunityId, id AS Id, round_number AS RoundNumber,
+                   name AS Name, state AS State, scheduled_at AS ScheduledAt
+            FROM round
+            WHERE opportunity_id IN @ids
+            """, new { ids })
+            .GroupBy(round => round.OpportunityId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(round => new RoundTiming(
+                    round.Id, round.RoundNumber, round.Name, round.State, round.ScheduledAt)).ToList());
+
+        var eventsByOpportunity = db.Query<(long OpportunityId, long Id, string EventDate, string Type, string Direction, string? Summary)>(
+            """
+            SELECT opportunity_id AS OpportunityId, id AS Id, event_date AS EventDate,
+                   type AS Type, direction AS Direction, summary AS Summary
+            FROM contact_event
+            WHERE opportunity_id IN @ids
+            """, new { ids })
+            .GroupBy(contactEvent => contactEvent.OpportunityId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(contactEvent => new ContactEventTiming(
+                    contactEvent.Id, contactEvent.EventDate, contactEvent.Type,
+                    contactEvent.Direction, contactEvent.Summary)).ToList());
+
+        return rows.Select(row =>
+        {
+            var winner = LastEventLogic.ComputeWinner(
+                roundsByOpportunity.TryGetValue(row.Id, out var rounds) ? rounds : [],
+                eventsByOpportunity.TryGetValue(row.Id, out var contactEvents) ? contactEvents : [],
+                now);
+
+            return row with
+            {
+                LastEventDate = winner?.At.ToString("yyyy-MM-dd"),
+                LastEventLabel = winner?.Label,
+                DaysWaiting = LastEventLogic.DaysWaiting(winner, now),
+            };
+        }).ToList();
+    }
+
+    /// <summary>Earliest Next Up scheduled within 7 days (date comparison, as the old SQL
+    /// ORDER BY did) per opportunity; null/absent when none is due soon.</summary>
+    private static Dictionary<long, DateTime?> DueSoonByOpportunity(
+        SqliteConnection db, List<OpportunityRow> rows, DateTime now)
+    {
+        if (rows.Count == 0) return [];
+
+        var ids = rows.Select(row => row.Id).ToList();
+        var dueSoon = db.Query<(long OpportunityId, string? ScheduledAt)>(
+            """
+            SELECT opportunity_id AS OpportunityId, scheduled_at AS ScheduledAt
+            FROM round
+            WHERE opportunity_id IN @ids AND state = 'next_up'
+            """, new { ids });
+
+        var cutoff = now.Date.AddDays(7);
+        return dueSoon
+            .GroupBy(round => round.OpportunityId)
+            .ToDictionary(
+                group => group.Key,
+                group => group
+                    .Select(round => LastEventLogic.ParseMoment(round.ScheduledAt))
+                    .Where(at => at is not null && at.Value.Date <= cutoff)
+                    .Select(at => at!.Value)
+                    .OrderBy(at => at)
+                    .Cast<DateTime?>()
+                    .FirstOrDefault());
+    }
 
     private static int ParseThreshold(Dictionary<string, string> values, string key, int fallback)
         => values.TryGetValue(key, out var raw) && int.TryParse(raw, out var parsed) ? parsed : fallback;

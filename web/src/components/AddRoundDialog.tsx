@@ -109,6 +109,7 @@ export function AddRoundDialog({
     void queryClient.invalidateQueries({ queryKey: ['opportunity'] });
     void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
     void queryClient.invalidateQueries({ queryKey: ['events'] });
+    void queryClient.invalidateQueries({ queryKey: ['timeline'] });
   };
 
   const save = useMutation({

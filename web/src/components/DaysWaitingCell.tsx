@@ -9,6 +9,12 @@ const toneClasses: Record<Tone, string> = {
 
 export function DaysWaitingCell({ row, settings }: { row: OpportunityRow; settings: SettingsRow }) {
   const days = waitingDays(row);
+
+  // ST-24: blank when there is no Last Event to count from.
+  if (days === null) {
+    return <span className="text-sm text-ink-muted">—</span>;
+  }
+
   const tone = waitingTone(days, settings);
 
   return (
