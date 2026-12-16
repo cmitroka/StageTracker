@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type RoundRow, type UpdateRoundRequest } from '../api/client';
 import { daysUntil } from '../lib/grid';
 import { AddRoundDialog } from './AddRoundDialog';
+import { RoundTranscripts } from './RoundTranscripts';
 
 const RATINGS = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'F'];
 
@@ -270,6 +271,9 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
           <p className="mt-2 text-xs text-red-fg">Could not save the debrief.</p>
         )}
       </div>
+
+      {/* ST-18: transcript attachments (metadata rows; bodies load on Show). */}
+      <RoundTranscripts opportunityId={round.opportunityId} roundId={round.id} completed={completed} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {!completed && !cancelled && (

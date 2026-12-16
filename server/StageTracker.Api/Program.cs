@@ -18,5 +18,6 @@ app.MapOpenApi(); // /openapi.json — source for the generated TypeScript clien
 app.MapStageTrackerEndpoints();
 app.MapRoundEndpoints();
 app.MapContactEventEndpoints();
+app.MapAttachmentEndpoints();
 
 app.Run();
