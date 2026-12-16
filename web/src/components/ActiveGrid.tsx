@@ -42,17 +42,33 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
-      <table className="w-full min-w-[1040px] border-collapse text-sm">
+      {/* ST-27: fixed layout with explicit column widths — the table always
+          matches the container width (never overflows it at desktop sizes);
+          content truncates within its column instead of stretching the table.
+          Initial Contact and Pay hide below xl to give Actions room. */}
+      <table className="w-full min-w-[760px] table-fixed border-collapse text-sm">
+        <colgroup>
+          <col style={{ width: '17.5%' }} />
+          <col style={{ width: '8.4%' }} />
+          <col className="hidden xl:table-column" style={{ width: '7.3%' }} />
+          <col style={{ width: '13.4%' }} />
+          <col style={{ width: '12.6%' }} />
+          <col style={{ width: '5.7%' }} />
+          <col style={{ width: '5%' }} />
+          <col className="hidden xl:table-column" style={{ width: '9.2%' }} />
+          <col style={{ width: '7.3%' }} />
+          <col style={{ width: '14.6%' }} />
+        </colgroup>
         <thead>
           <tr className="border-b border-line bg-surface">
             <th className={th}>Company / Job</th>
             <th className={th}>Stage</th>
-            <th className={th}>Initial Contact</th>
+            <th className={`${th} hidden xl:table-cell`}>Initial Contact</th>
             <th className={th}>Next Step</th>
             <th className={th}>Last Event</th>
             <th className={th}>Days Waiting</th>
             <th className={th}>Priority</th>
-            <th className={th}>Pay</th>
+            <th className={`${th} hidden xl:table-cell`}>Pay</th>
             <th className={th}>Status</th>
             <th className={th}>Actions</th>
           </tr>
@@ -83,7 +99,7 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
                 <StageCell row={row} />
               </td>
 
-              <td className={td}>
+              <td className={`${td} hidden xl:table-cell`}>
                 {row.initialContactDate ? (
                   <div className="text-ink">{formatMonthDay(row.initialContactDate)}</div>
                 ) : (
@@ -125,7 +141,7 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
               <td className={`${td} font-medium`}>{row.priority}</td>
 
-              <td className={td}>
+              <td className={`${td} hidden xl:table-cell`}>
                 {row.payValue ? (
                   <>
                     <div className="text-ink">{row.payValue}</div>

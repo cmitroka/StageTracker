@@ -42,7 +42,7 @@ export function GridPage() {
   const rows = sortRows(filterRows(activeQuery.data ?? [], chip, settings), sort);
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-8">
+    <div className="mx-auto max-w-[1400px] px-6 py-8">
       <header className="mb-6 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Stage Tracker</h1>

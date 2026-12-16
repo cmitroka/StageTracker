@@ -42,6 +42,7 @@ npm run gen:api     # writes src/api/schema.d.ts from /openapi/v1.json
 dotnet build server/StageTracker.Api                              # API compiles
 dotnet test server/StageTracker.Api.Tests                         # ST-24 Last Event/timeline rules + integration
 cd web && npm run build                                           # type-checks and bundles the client
+cd web && npm run test:visual                                     # ST-27 grid screenshot check (API :5080 + web :5173 must be running; uses system Edge/Chrome, screenshots in web/test-results/)
 ```
 
 ## Layout
