@@ -40,11 +40,12 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
-      <table className="w-full min-w-[1040px] border-collapse text-sm">
+      <table className="w-full min-w-[1160px] border-collapse text-sm">
         <thead>
           <tr className="border-b border-line bg-surface">
             <th className={th}>Company / Job</th>
             <th className={th}>Stage</th>
+            <th className={th}>Initial Contact</th>
             <th className={th}>Next Step</th>
             <th className={th}>Last Event</th>
             <th className={th}>Days Waiting</th>
@@ -78,6 +79,14 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
               <td className={td}>
                 <StageCell row={row} />
+              </td>
+
+              <td className={td}>
+                {row.initialContactDate ? (
+                  <div className="text-ink">{formatMonthDay(row.initialContactDate)}</div>
+                ) : (
+                  <span className="text-ink-muted">—</span>
+                )}
               </td>
 
               <td className={td}>

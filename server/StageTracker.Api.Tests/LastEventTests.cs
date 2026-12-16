@@ -176,6 +176,43 @@ public class LastEventLogicTests
         Assert.Equal("cancelled", cancelled.State);
         Assert.False(cancelled.IsLastEvent);
     }
+
+    [Fact]
+    public void InitialContactVisibleOnlyWhenBeforeFirstActualRound()
+    {
+        var rounds = new[]
+        {
+            Round(1, "2026-12-08T13:30", name: "Recruiter screen"),
+            Round(2, "2026-12-11T13:00", name: "Final panel"),
+        };
+
+        // Before the first round (and on its calendar day, as a date-only contact
+        // is midnight, ahead of the 1:30 PM round).
+        Assert.Equal("2026-12-07", LastEventLogic.VisibleInitialContactDate("2026-12-07", rounds));
+        Assert.Equal("2026-12-08", LastEventLogic.VisibleInitialContactDate("2026-12-08", rounds));
+
+        // After the first round, or exactly at its start instant: hidden.
+        Assert.Null(LastEventLogic.VisibleInitialContactDate("2026-12-09", rounds));
+        Assert.Null(LastEventLogic.VisibleInitialContactDate("2026-12-08T13:30", rounds));
+
+        // No rounds yet: visible. Nothing/invalid stored: blank.
+        Assert.Equal("2026-12-07", LastEventLogic.VisibleInitialContactDate("2026-12-07", []));
+        Assert.Null(LastEventLogic.VisibleInitialContactDate(null, rounds));
+        Assert.Null(LastEventLogic.VisibleInitialContactDate("not-a-date", rounds));
+    }
+
+    [Fact]
+    public void InitialContactIgnoresCancelledRounds()
+    {
+        var rounds = new[]
+        {
+            Round(1, "2026-12-05T10:00", state: "cancelled", name: "Cancelled screen"),
+            Round(2, "2026-12-11T13:00", name: "Final panel"),
+        };
+
+        // Dec 7 is after the cancelled Dec 5 round but before the first actual one.
+        Assert.Equal("2026-12-07", LastEventLogic.VisibleInitialContactDate("2026-12-07", rounds));
+    }
 }
 
 /// <summary>ST-24 integration: endpoints + temp SQLite database.</summary>
@@ -463,5 +500,52 @@ public class LastEventIntegrationTests : IDisposable
         Assert.Equal(older, rows[1].Id);
         Assert.Null(rows[2].LastEventDate);
         Assert.Null(rows[2].DaysWaiting);
+    }
+
+    private static string DateOnlyAgo(int days)
+        => DateTime.Now.Date.AddDays(-days).ToString("yyyy-MM-dd");
+
+    [Fact]
+    public async Task InitialContact_CreateUpdateClear_AndHiddenUntilBeforeFirstRound()
+    {
+        // Created with an initial contact date 20 days ago: visible (no rounds yet).
+        var (createStatus, createBody) = await ExecuteAsync(Endpoints.CreateOpportunity(
+            new CreateOpportunityRequest("InitCo", "Engineer", null, null, null, null, null, null, null, DateOnlyAgo(20))));
+        Assert.Equal(201, createStatus);
+        var created = JsonSerializer.Deserialize<OpportunityRow>(createBody, JsonOptions)!;
+        Assert.Equal(DateOnlyAgo(20), created.InitialContactDate);
+
+        // Bad format is rejected on create and update.
+        Assert.Equal(400, (await ExecuteAsync(Endpoints.CreateOpportunity(
+            new CreateOpportunityRequest("BadCo", "Engineer", null, null, null, null, null, null, null, "20/12/2026")))).Status);
+        Assert.Equal(400, (await ExecuteAsync(Endpoints.UpdateOpportunity((int)created.Id,
+            new UpdateOpportunityRequest(InitialContactDate: "Dec 7")))).Status);
+
+        // A round 10 days ago: initial contact (20d ago) is still before it.
+        var roundId = InsertRoundReturningId(created.Id, 1, "Recruiter screen", "next_up", DaysAgo(10));
+        Assert.Equal(DateOnlyAgo(20), (await GetOpportunityAsync(created.Id)).InitialContactDate);
+
+        // Moving initial contact to 5 days ago (after that round) hides it in reads,
+        // but the stored value is retained.
+        var (updateStatus, _) = await ExecuteAsync(Endpoints.UpdateOpportunity((int)created.Id,
+            new UpdateOpportunityRequest(InitialContactDate: DateOnlyAgo(5))));
+        Assert.Equal(200, updateStatus);
+        Assert.Null((await GetOpportunityAsync(created.Id)).InitialContactDate);
+        using (var db = Database.OpenConnection())
+        {
+            var stored = db.QuerySingle<string>(
+                "SELECT initial_contact_date FROM opportunity WHERE id = @id", new { id = created.Id });
+            Assert.Equal(DateOnlyAgo(5), stored);
+        }
+
+        // Soft-cancelling the round makes the stored date visible again.
+        Assert.Equal(204, (await ExecuteAsync(RoundEndpoints.CancelRound((int)roundId))).Status);
+        Assert.Equal(DateOnlyAgo(5), (await GetOpportunityAsync(created.Id)).InitialContactDate);
+
+        // Empty string clears it.
+        var (clearStatus, _) = await ExecuteAsync(Endpoints.UpdateOpportunity((int)created.Id,
+            new UpdateOpportunityRequest(InitialContactDate: "")));
+        Assert.Equal(200, clearStatus);
+        Assert.Null((await GetOpportunityAsync(created.Id)).InitialContactDate);
     }
 }

@@ -40,6 +40,7 @@ export function ClosedGrid({ rows }: { rows: OpportunityRow[] }) {
                 <th className={th}>Company / Job</th>
                 <th className={th}>Outcome</th>
                 <th className={th}>Last Stage Reached</th>
+                <th className={th}>Initial Contact</th>
                 <th className={th}>Last Event</th>
                 <th className={th}>Days Since</th>
                 <th className={th}>Reason / Note</th>
@@ -59,6 +60,7 @@ export function ClosedGrid({ rows }: { rows: OpportunityRow[] }) {
                     <StatusPill status={row.status} />
                   </td>
                   <td className={td}>{row.stage}</td>
+                  <td className={td}>{row.initialContactDate ? formatMonthDay(row.initialContactDate) : '—'}</td>
                   <td className={td}>{row.lastEventDate ? formatMonthDay(row.lastEventDate) : '—'}</td>
                   <td className={`${td} tabular-nums`}>
                     {row.lastEventDate ? daysSince(row.lastEventDate) : '—'}

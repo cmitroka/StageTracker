@@ -16,6 +16,66 @@ const workModeLabel: Record<string, string> = {
   onsite: 'On-site',
 };
 
+/** ST-21: editable initial contact date (stored field). The API only surfaces the
+ *  stored value when it precedes the first actual round, so a hidden date shows as
+ *  "Add date" here — setting a pre-round date makes it visible everywhere. */
+function InitialContactField({ opportunityId, value }: { opportunityId: number | string; value: string | null }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => api.updateOpportunity(opportunityId, { initialContactDate: draft }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+      void queryClient.invalidateQueries({ queryKey: ['opportunity', String(opportunityId)] });
+      setEditing(false);
+    },
+  });
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setDraft(value ?? '');
+          setEditing(true);
+        }}
+        className="rounded px-1 py-0.5 -ml-1 text-left text-sm text-ink hover:bg-surface"
+        title="Edit initial contact date"
+      >
+        {value ? formatMonthDay(value) : <span className="text-ink-muted">Add date</span>}
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <input
+        type="date"
+        aria-label="Initial contact date"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        className="rounded-md border border-line bg-white px-2 py-1 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg"
+      />
+      <button
+        type="button"
+        onClick={() => save.mutate()}
+        disabled={save.isPending}
+        className="rounded bg-blue-fg px-1.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+      >
+        {save.isPending ? 'Saving…' : 'Save'}
+      </button>
+      <button
+        type="button"
+        onClick={() => setEditing(false)}
+        className="rounded border border-line px-1.5 py-0.5 text-[11px] text-ink-muted hover:bg-surface"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function Field({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) return null;
   return (
@@ -274,10 +334,14 @@ export function JobPage() {
           </div>
         </div>
 
-        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
           <div>
             <dt className="text-xs text-ink-muted">Stage</dt>
             <dd><StageCell row={opportunity} /></dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Initial Contact</dt>
+            <dd><InitialContactField opportunityId={opportunity.id} value={opportunity.initialContactDate} /></dd>
           </div>
           <div>
             <dt className="text-xs text-ink-muted">Next Step</dt>

@@ -93,6 +93,32 @@ public static class LastEventLogic
     public static int? DaysWaiting(LastEventWinner? winner, DateTime now)
         => winner is null ? null : Math.Max(0, (now.Date - winner.At.Date).Days);
 
+    /// <summary>
+    /// ST-21: the stored initial contact date (when the recruiter first wrote back)
+    /// is only surfaced when it is before the first actual meeting. Returns the date
+    /// (yyyy-MM-dd) to display, or null when nothing is stored or the stored date is
+    /// not strictly before the earliest non-cancelled round. The stored value itself
+    /// is never altered — cancelling/rescheduling that round can make it visible again.
+    /// </summary>
+    public static string? VisibleInitialContactDate(string? storedDate, IEnumerable<RoundTiming> rounds)
+    {
+        var stored = ParseMoment(storedDate);
+        if (stored is null) return null;
+
+        var firstRound = rounds
+            .Where(round => !string.Equals(round.State, "cancelled", StringComparison.OrdinalIgnoreCase))
+            .Select(round => ParseMoment(round.ScheduledAt))
+            .Where(at => at is not null)
+            .Select(at => at!.Value)
+            .OrderBy(at => at)
+            .Cast<DateTime?>()
+            .FirstOrDefault();
+
+        return firstRound is not null && stored.Value >= firstRound.Value
+            ? null
+            : stored.Value.ToString("yyyy-MM-dd");
+    }
+
     // Later instant wins; on a tie the interview wins; then the higher source id (deterministic).
     private static int CompareForWinner(LastEventWinner candidate, LastEventWinner current)
     {

@@ -243,6 +243,7 @@ export interface components {
             payValue: null | string;
             payLabel: null | string;
             jobUrl: null | string;
+            initialContactDate: null | string;
         };
         CreatePersonRequest: {
             name: null | string;
@@ -303,6 +304,7 @@ export interface components {
             daysWaiting: null | number | string;
             /** Format: int64 */
             lastCompletedRound: number | string;
+            initialContactDate: null | string;
         };
         RoundPerson: {
             /** Format: int64 */
@@ -382,6 +384,7 @@ export interface components {
             nextStepText?: null | string;
             nextStepDate?: null | string;
             jobUrl?: null | string;
+            initialContactDate?: null | string;
         };
         UpdateRoundRequest: {
             name: null | string;
