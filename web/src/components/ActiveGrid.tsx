@@ -25,8 +25,10 @@ const offerBadge: Record<string, string> = {
   offer: 'Deal',
 };
 
-const th = 'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-ink-muted';
-const td = 'px-3 py-3 align-top';
+// ST-26: keep cell padding tight so all columns (incl. Actions) fit the page
+// container (~1104px inside max-w-6xl px-6) without horizontal scrolling.
+const th = 'px-2.5 py-2 text-left text-xs font-medium uppercase tracking-wide text-ink-muted';
+const td = 'px-2.5 py-3 align-top';
 
 /** Spec section 3: the Active grid. Contact and Log event arrive with ST-11 and ST-5. */
 export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; settings: SettingsRow }) {
@@ -40,7 +42,7 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
 
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
-      <table className="w-full min-w-[1160px] border-collapse text-sm">
+      <table className="w-full min-w-[1040px] border-collapse text-sm">
         <thead>
           <tr className="border-b border-line bg-surface">
             <th className={th}>Company / Job</th>
@@ -65,9 +67,9 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
             >
               <td className={td}>
                 <Link to={`/jobs/${row.id}`} className="block hover:underline">
-                  <span className="font-semibold text-ink">{row.company}</span>
+                  <span className="block max-w-[220px] truncate font-semibold text-ink" title={row.company}>{row.company}</span>
                   <span className="mt-0.5 flex items-center gap-1.5 text-ink-muted">
-                    <span>{row.jobTitle}</span>
+                    <span className="max-w-[170px] truncate" title={row.jobTitle}>{row.jobTitle}</span>
                     {row.workMode && (
                       <span className="rounded-full bg-blue-bg px-1.5 py-0.5 text-[10px] font-medium text-blue-fg">
                         {workModeLabel[row.workMode] ?? row.workMode}
@@ -92,7 +94,7 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
               <td className={td}>
                 {row.nextStepText || row.nextStepDate ? (
                   <>
-                    <div className="text-ink">{row.nextStepText || '—'}</div>
+                    <div className="max-w-[180px] truncate text-ink" title={row.nextStepText || undefined}>{row.nextStepText || '—'}</div>
                     {row.nextStepDate && (
                       <div className="mt-0.5 text-xs text-ink-muted">{formatMonthDay(row.nextStepDate)}</div>
                     )}
@@ -137,21 +139,11 @@ export function ActiveGrid({ rows, settings }: { rows: OpportunityRow[]; setting
                   <span className="text-ink-muted">—</span>
                 )}
               </td>
-              <td className={td} style={{ whiteSpace: 'nowrap' }}>
-                <button
-                  onClick={() => navigator.clipboard.writeText(window.location.href)}
-                  className="rounded-md border border-line px-2 py-1 text-xs text-ink-muted hover:bg-surface"
-                  title="Copy link"
-                >
-                  Link
-                </button>
-              </td>
-
               <td className={td}>
                 <StatusPill status={row.status} />
               </td>
 
-              <td className={td}>
+              <td className={td} style={{ whiteSpace: 'nowrap' }}>
                 <div className="flex gap-1.5">
                   <LogEventButton row={row} />
                   <StatusMenu row={row} />
