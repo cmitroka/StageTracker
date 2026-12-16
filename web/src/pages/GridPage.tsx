@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, type SettingsRow } from '../api/client';
 import { ActiveGrid } from '../components/ActiveGrid';
@@ -32,6 +33,10 @@ export function GridPage() {
   const closedQuery = useQuery({
     queryKey: ['opportunities', 'closed'],
     queryFn: () => api.opportunities('closed'),
+  });
+  const archivedQuery = useQuery({
+    queryKey: ['opportunities', 'archived'],
+    queryFn: () => api.opportunities('archived'),
   });
 
   const rows = sortRows(filterRows(activeQuery.data ?? [], chip, settings), sort);
@@ -97,6 +102,12 @@ export function GridPage() {
         </h2>
         <ClosedGrid rows={closedQuery.data ?? []} />
       </section>
+
+      <div className="mt-6">
+        <Link to="/archived" className="text-sm text-ink-muted hover:text-ink hover:underline">
+          Archived · {archivedQuery.data?.length ?? 0} → view archived opportunities
+        </Link>
+      </div>
 
       {adding && <AddOpportunityDialog onClose={() => setAdding(false)} />}
     </div>

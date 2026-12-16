@@ -6,6 +6,7 @@ const palette: Record<string, string> = {
   rejected: 'bg-red-bg text-red-fg',
   withdrew: 'bg-surface text-ink-muted',
   ghosted: 'bg-amber-bg text-amber-fg',
+  archived: 'bg-surface text-ink-muted',
 };
 
 const label: Record<string, string> = {
@@ -14,6 +15,7 @@ const label: Record<string, string> = {
   rejected: 'Rejected',
   withdrew: 'Withdrew',
   ghosted: 'Ghosted',
+  archived: 'Archived',
 };
 
 export function StatusPill({

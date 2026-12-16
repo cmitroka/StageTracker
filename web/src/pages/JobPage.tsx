@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ContactEventRow } from '../api/client';
 import { formatFullDate, formatMonthDay, waitingDays } from '../lib/grid';
 import { StageCell } from '../components/StageCell';
@@ -66,6 +66,36 @@ export function JobPage() {
     enabled: Boolean(id),
   });
 
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+
+  // ST-20: archive from the card too, behind a confirmation; archiving lands on
+  // the Archived page, unarchiving refreshes this card back in Active.
+  const archiveToggle = useMutation({
+    mutationFn: (currentlyArchived: boolean) =>
+      api.setStatus(Number(id), {
+        status: currentlyArchived ? 'active' : 'archived',
+        closedReason: null,
+      }),
+    onSuccess: (_data, currentlyArchived) => {
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+      void queryClient.invalidateQueries({ queryKey: ['opportunity', id] });
+      if (!currentlyArchived) navigate('/archived');
+    },
+  });
+
+  // Initialize edit state from opportunity data. Must stay above the early
+  // returns below, or the hook count changes once the query resolves.
+  useEffect(() => {
+    if (!query.data) return;
+    setCompany(query.data.company);
+    setJobTitle(query.data.jobTitle);
+    setWorkMode(query.data.workMode ?? undefined);
+    setPriority(query.data.priority);
+    setPayLabel(query.data.payLabel ?? undefined);
+    setPayValue(query.data.payValue ?? undefined);
+  }, [query.data]);
+
   if (query.isPending) {
     return <div className="mx-auto max-w-4xl px-6 py-10 text-sm text-ink-muted">Loading…</div>;
   }
@@ -81,16 +111,6 @@ export function JobPage() {
 
   const opportunity = query.data;
   const rounds = [...(roundsQuery.data ?? [])].sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber));
-
-  // Initialize edit state from opportunity data
-  useEffect(() => {
-    setCompany(opportunity.company);
-    setJobTitle(opportunity.jobTitle);
-    setWorkMode(opportunity.workMode ?? undefined);
-    setPriority(opportunity.priority);
-    setPayLabel(opportunity.payLabel ?? undefined);
-    setPayValue(opportunity.payValue ?? undefined);
-  }, [opportunity]);
 
   function saveHeader() {
     setEditingHeader(false);
@@ -210,15 +230,43 @@ export function JobPage() {
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setEditingHeader(true)}
-                  className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface"
-                >
-                  Edit
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setEditingHeader(true)}
+                    className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface"
+                  >
+                    Edit
+                  </button>
+                  {opportunity.status === 'archived' ? (
+                    <button
+                      type="button"
+                      onClick={() => archiveToggle.mutate(true)}
+                      disabled={archiveToggle.isPending}
+                      className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface disabled:opacity-50"
+                    >
+                      {archiveToggle.isPending ? 'Unarchiving…' : 'Unarchive'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Archive this opportunity? It will move to the Archived page.')) {
+                          archiveToggle.mutate(false);
+                        }
+                      }}
+                      disabled={archiveToggle.isPending}
+                      className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface disabled:opacity-50"
+                    >
+                      {archiveToggle.isPending ? 'Archiving…' : 'Archive'}
+                    </button>
+                  )}
+                </>
               )}
             </div>
+            {archiveToggle.isError && (
+              <p className="mt-2 text-xs text-red-fg">Could not update this opportunity. Please try again.</p>
+            )}
           </div>
           <div className="text-right">
             <p className="text-xs text-ink-muted">Days waiting</p>
@@ -261,6 +309,13 @@ export function JobPage() {
           >
             View posting ↗
           </a>
+        )}
+
+        {opportunity.status === 'archived' && (
+          <p className="mt-3 text-sm text-ink-muted">
+            This opportunity is archived and hidden from the Active and Closed grids.{' '}
+            <Link to="/archived" className="underline">View archived</Link>
+          </p>
         )}
       </div>
 

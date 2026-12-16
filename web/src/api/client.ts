@@ -61,7 +61,7 @@ export const api = {
     return { amberDays: Number(raw.amberDays), redDays: Number(raw.redDays) };
   },
 
-  opportunities: (grid: 'active' | 'closed' = 'active') =>
+  opportunities: (grid: 'active' | 'closed' | 'archived' = 'active') =>
     request<OpportunityRow[]>(`/api/opportunities?grid=${grid}`),
 
   opportunity: (id: number | string) => request<OpportunityRow>(`/api/opportunities/${id}`),

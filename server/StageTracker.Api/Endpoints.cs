@@ -64,6 +64,8 @@ public static class Endpoints
 {
     private const string ActiveStatuses = "'active','offer'";
     private const string ClosedStatuses = "'rejected','withdrew','ghosted'";
+    // ST-20: archived rows appear on neither grid; they have their own page.
+    private const string ArchivedStatuses = "'archived'";
 
     /// <summary>
     /// Grid read model: v_grid plus the last event note and a formatted stage.
@@ -162,8 +164,11 @@ public static class Endpoints
 
     internal static IResult ListOpportunities(string? grid)
     {
-        var closed = grid == "closed";
-        var statuses = closed ? ClosedStatuses : ActiveStatuses;
+        // ST-20: 'archived' is its own list — archived rows show on neither the Active
+        // nor the Closed grid. Anything unrecognised falls back to Active.
+        var archived = grid == "archived";
+        var closed = grid == "closed" || archived;
+        var statuses = archived ? ArchivedStatuses : closed ? ClosedStatuses : ActiveStatuses;
         var where = $"WHERE o.status IN ({statuses})";
 
         using var db = Database.OpenConnection();
@@ -345,15 +350,17 @@ public static class Endpoints
         return Results.Ok(ReadRow(db, id));
     }
 
-    /// <summary>Spec sections 6 and 7: explicit status rules. Ghosted is only ever user-set.</summary>
+    /// <summary>Spec sections 6 and 7: explicit status rules. Ghosted is only ever user-set.
+    /// ST-20: archiving/unarchiving also goes through here (status 'archived' / back to
+    /// 'active'); an archived row takes an optional note, like Ghosted.</summary>
     internal static IResult SetStatus(int id, StatusRequest request)
     {
         var status = request.Status?.Trim().ToLowerInvariant();
         var errors = new Dictionary<string, string[]>();
 
-        if (status is not ("active" or "offer" or "rejected" or "withdrew" or "ghosted"))
+        if (status is not ("active" or "offer" or "rejected" or "withdrew" or "ghosted" or "archived"))
         {
-            errors["status"] = ["Must be active, offer, rejected, withdrew or ghosted."];
+            errors["status"] = ["Must be active, offer, rejected, withdrew, ghosted or archived."];
         }
 
         var reason = string.IsNullOrWhiteSpace(request.ClosedReason) ? null : request.ClosedReason.Trim();
@@ -375,10 +382,10 @@ public static class Endpoints
             return Results.NotFound();
         }
 
-        var closed = status is "rejected" or "withdrew" or "ghosted";
+        var retainsReason = status is "rejected" or "withdrew" or "ghosted" or "archived";
         db.Execute(
             "UPDATE opportunity SET status = @status, closed_reason = @reason WHERE id = @id",
-            new { id, status, reason = closed ? reason : null });
+            new { id, status, reason = retainsReason ? reason : null });
 
         return Results.Ok(ReadRow(db, id));
     }

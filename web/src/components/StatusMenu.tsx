@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type OpportunityRow } from '../api/client';
 
-type Mode = 'menu' | 'rejected' | 'withdrew' | 'ghosted';
+type Mode = 'menu' | 'rejected' | 'withdrew' | 'ghosted' | 'archived';
 
 const fieldClass =
   'w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-blue-fg focus:ring-1 focus:ring-blue-fg';
@@ -13,7 +13,8 @@ const menuItemClass =
 /**
  * Spec sections 6 and 7: explicit status rules. Rejected/Withdrew require a reason
  * before the row moves to Closed; Ghosted takes an optional note and is only ever
- * user-set; Offer keeps the row in the Active grid.
+ * user-set; Offer keeps the row in the Active grid. ST-20: Archived (with this
+ * confirmation step first) moves the row off both grids onto the Archived page.
  */
 export function StatusMenu({ row }: { row: OpportunityRow }) {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
@@ -33,7 +34,7 @@ export function StatusMenu({ row }: { row: OpportunityRow }) {
   function open(event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const width = 240;
-    const height = 220;
+    const height = 260;
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
     const top =
       rect.bottom + height + 8 < window.innerHeight
@@ -118,6 +119,14 @@ export function StatusMenu({ row }: { row: OpportunityRow }) {
                 >
                   Ghosted <span className="text-xs text-ink-muted">— optional note</span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setMode('archived')}
+                  className={menuItemClass}
+                >
+                  Archived <span className="text-xs text-ink-muted">— moves to Archived page</span>
+                </button>
               </>
             ) : (
               <form
@@ -133,7 +142,9 @@ export function StatusMenu({ row }: { row: OpportunityRow }) {
                 <p className="px-1 pb-2 text-sm font-medium">
                   {mode === 'ghosted'
                     ? 'Ghosted — add a note?'
-                    : `Mark as ${mode === 'rejected' ? 'Rejected' : 'Withdrew'}`}
+                    : mode === 'archived'
+                      ? 'Archive this opportunity?'
+                      : `Mark as ${mode === 'rejected' ? 'Rejected' : 'Withdrew'}`}
                 </p>
                 <textarea
                   value={reason}
@@ -143,9 +154,11 @@ export function StatusMenu({ row }: { row: OpportunityRow }) {
                   placeholder={
                     mode === 'ghosted'
                       ? 'Optional note'
-                      : mode === 'rejected'
-                        ? 'Why? e.g. role filled internally'
-                        : 'Why? e.g. took another offer'
+                      : mode === 'archived'
+                        ? 'Optional note (e.g. role filled internally)'
+                        : mode === 'rejected'
+                          ? 'Why? e.g. role filled internally'
+                          : 'Why? e.g. took another offer'
                   }
                   className={fieldClass}
                   aria-label="Reason"
