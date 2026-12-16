@@ -8,6 +8,7 @@ import { StatusPill } from '../components/StatusPill';
 import { AddRoundDialog } from '../components/AddRoundDialog';
 import { EventDialog } from '../components/EventDialog';
 import { Timeline } from '../components/Timeline';
+import { AttachmentsPanel } from '../components/AttachmentsPanel';
 import { JobDescriptionPanel } from '../components/JobDescriptionPanel';
 
 const workModeLabel: Record<string, string> = {
@@ -424,6 +425,11 @@ export function JobPage() {
       {/* Saved job description copy (ST-7). */}
       <div className="mt-6">
         <JobDescriptionPanel opportunityId={opportunity.id} />
+      </div>
+
+      {/* ST-18: take-home/other attachments (transcripts live on round cards). */}
+      <div className="mt-6">
+        <AttachmentsPanel opportunityId={opportunity.id} rounds={rounds} />
       </div>
 
       {dataRefreshed && (

@@ -548,4 +548,75 @@ public class LastEventIntegrationTests : IDisposable
         Assert.Equal(200, clearStatus);
         Assert.Null((await GetOpportunityAsync(created.Id)).InitialContactDate);
     }
+
+    [Fact]
+    public async Task AttachmentTranscript_CreateListBodyDelete()
+    {
+        var opportunityId = InsertOpportunity();
+        var roundId = InsertRoundReturningId(opportunityId, 1, "Panel", "completed", DaysAgo(2));
+
+        var (createStatus, createBody) = await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            (int)opportunityId,
+            new CreateAttachmentRequest("transcript", roundId, "call.txt", "hello  brave\nnew world")));
+        Assert.Equal(201, createStatus);
+        var created = JsonSerializer.Deserialize<AttachmentRow>(createBody, JsonOptions)!;
+        Assert.Equal("transcript", created.Kind);
+        Assert.Equal("call.txt", created.Filename);
+        Assert.Equal(roundId, created.RoundId);
+        Assert.Equal(4, created.WordCount);
+
+        // Metadata list carries no body; the body is fetched on demand.
+        var (listStatus, listBody) = await ExecuteAsync(AttachmentEndpoints.ListAttachments((int)opportunityId));
+        Assert.Equal(200, listStatus);
+        var listed = JsonSerializer.Deserialize<List<AttachmentRow>>(listBody, JsonOptions)!;
+        var row = Assert.Single(listed);
+        Assert.Equal(created.Id, row.Id);
+
+        var (getStatus, getBody) = await ExecuteAsync(AttachmentEndpoints.GetAttachment((int)created.Id));
+        Assert.Equal(200, getStatus);
+        var fetched = JsonSerializer.Deserialize<AttachmentBodyRow>(getBody, JsonOptions)!;
+        Assert.Equal("hello  brave\nnew world", fetched.Body);
+        Assert.Equal(4, fetched.WordCount);
+
+        Assert.Equal(204, (await ExecuteAsync(AttachmentEndpoints.DeleteAttachment((int)created.Id))).Status);
+        Assert.Equal(404, (await ExecuteAsync(AttachmentEndpoints.GetAttachment((int)created.Id))).Status);
+        Assert.Equal(404, (await ExecuteAsync(AttachmentEndpoints.DeleteAttachment((int)created.Id))).Status);
+    }
+
+    [Fact]
+    public async Task AttachmentValidation()
+    {
+        var opportunityId = InsertOpportunity();
+        var otherOpportunityId = InsertOpportunity("OtherCo");
+        var otherRoundId = InsertRoundReturningId(otherOpportunityId, 1, "Other panel", "completed", DaysAgo(2));
+
+        Assert.Equal(400, (await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            (int)opportunityId, new CreateAttachmentRequest("pdf", null, null, "body")))).Status);
+        Assert.Equal(400, (await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            (int)opportunityId, new CreateAttachmentRequest("job_description", null, null, "body")))).Status);
+        Assert.Equal(400, (await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            (int)opportunityId, new CreateAttachmentRequest("transcript", null, null, "  ")))).Status);
+        Assert.Equal(400, (await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            (int)opportunityId, new CreateAttachmentRequest("transcript", otherRoundId, null, "body")))).Status);
+        Assert.Equal(404, (await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            999999, new CreateAttachmentRequest("transcript", null, null, "body")))).Status);
+        Assert.Equal(404, (await ExecuteAsync(AttachmentEndpoints.ListAttachments(999999))).Status);
+    }
+
+    [Fact]
+    public async Task AttachmentCascadesWhenOpportunityDeleted()
+    {
+        var opportunityId = InsertOpportunity();
+        var (createStatus, createBody) = await ExecuteAsync(AttachmentEndpoints.CreateAttachment(
+            (int)opportunityId,
+            new CreateAttachmentRequest("take_home", null, "assignment.txt", "Do the thing")));
+        Assert.Equal(201, createStatus);
+        var created = JsonSerializer.Deserialize<AttachmentRow>(createBody, JsonOptions)!;
+
+        using var db = Database.OpenConnection();
+        db.Execute("DELETE FROM opportunity WHERE id = @id", new { id = opportunityId });
+        var remaining = db.ExecuteScalar<int>(
+            "SELECT COUNT(*) FROM attachment WHERE id = @id", new { id = created.Id });
+        Assert.Equal(0, remaining);
+    }
 }

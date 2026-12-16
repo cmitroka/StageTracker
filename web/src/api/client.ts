@@ -10,6 +10,9 @@ export type ContactEventRow = components['schemas']['ContactEventRow'];
 export type CreateContactEventRequest = components['schemas']['CreateContactEventRequest'];
 export type UpdateContactEventRequest = Partial<components['schemas']['UpdateContactEventRequest']>;
 export type TimelineRow = components['schemas']['TimelineRow'];
+export type AttachmentRow = components['schemas']['AttachmentRow'];
+export type AttachmentBodyRow = components['schemas']['AttachmentBodyRow'];
+export type CreateAttachmentRequest = components['schemas']['CreateAttachmentRequest'];
 export type RoundRow = components['schemas']['RoundRow'];
 export type RoundPerson = components['schemas']['RoundPerson'];
 export type CreateRoundRequest = components['schemas']['CreateRoundRequest'];
@@ -111,6 +114,21 @@ export const api = {
     request<void>(`/api/contact-events/${eventId}`, { method: 'DELETE' }),
 
   timeline: (id: number | string) => request<TimelineRow[]>(`/api/opportunities/${id}/timeline`),
+
+  // ST-18 attachments. Lists return metadata only; bodies are fetched on demand.
+  attachments: (id: number | string) => request<AttachmentRow[]>(`/api/opportunities/${id}/attachments`),
+
+  attachment: (attachmentId: number | string) =>
+    request<AttachmentBodyRow>(`/api/attachments/${attachmentId}`),
+
+  createAttachment: (id: number | string, body: CreateAttachmentRequest) =>
+    request<AttachmentRow>(`/api/opportunities/${id}/attachments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  deleteAttachment: (attachmentId: number | string) =>
+    request<void>(`/api/attachments/${attachmentId}`, { method: 'DELETE' }),
 
   rounds: (id: number | string) => request<RoundRow[]>(`/api/opportunities/${id}/rounds`),
 
