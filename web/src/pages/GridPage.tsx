@@ -6,21 +6,15 @@ import { ActiveGrid } from '../components/ActiveGrid';
 import { AddOpportunityDialog } from '../components/AddOpportunityDialog';
 import { ClosedGrid } from '../components/ClosedGrid';
 import { FilterChips } from '../components/FilterChips';
-import { filterRows, sortRows, type Chip, type SortKey } from '../lib/grid';
+import { filterRows, nextSortState, sortRows, type Chip, type SortState } from '../lib/grid';
 
 /** Spec section 3 defaults until /api/settings answers. */
 const fallbackSettings: SettingsRow = { amberDays: 5, redDays: 10 };
 
-const sortOptions: { key: SortKey; label: string }[] = [
-  { key: 'daysWaiting', label: 'Days waiting' },
-  { key: 'priority', label: 'Priority' },
-  { key: 'nextStepDate', label: 'Next step date' },
-  { key: 'company', label: 'Company' },
-];
-
 export function GridPage() {
   const [chip, setChip] = useState<Chip>('all');
-  const [sort, setSort] = useState<SortKey>('daysWaiting');
+  // ST-25: header clicks drive sorting (dropdown removed); opens longest-waiting first.
+  const [sort, setSort] = useState<SortState>({ key: 'daysWaiting', direction: 'desc' });
   const [adding, setAdding] = useState(false);
 
   const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: api.settings });
@@ -39,7 +33,7 @@ export function GridPage() {
     queryFn: () => api.opportunities('archived'),
   });
 
-  const rows = sortRows(filterRows(activeQuery.data ?? [], chip, settings), sort);
+  const rows = sortRows(filterRows(activeQuery.data ?? [], chip, settings), sort.key, sort.direction);
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-8">
@@ -57,23 +51,8 @@ export function GridPage() {
         </button>
       </header>
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4">
         <FilterChips value={chip} settings={settings} onChange={setChip} />
-
-        <label className="flex items-center gap-2 text-xs text-ink-muted">
-          Sort
-          <select
-            value={sort}
-            onChange={(event) => setSort(event.target.value as SortKey)}
-            className="rounded-md border border-line bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-blue-fg"
-          >
-            {sortOptions.map((option) => (
-              <option key={option.key} value={option.key}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
 
       <section className="mb-8">
@@ -93,7 +72,14 @@ export function GridPage() {
           </div>
         )}
 
-        {activeQuery.data && <ActiveGrid rows={rows} settings={settings} />}
+        {activeQuery.data && (
+          <ActiveGrid
+            rows={rows}
+            settings={settings}
+            sortState={sort}
+            onSort={(key) => setSort((current) => nextSortState(current, key))}
+          />
+        )}
       </section>
 
       <section>

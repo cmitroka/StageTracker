@@ -101,6 +101,64 @@ try {
     const screenshotPath = path.join(screenshotDir, `grid-${viewport.width}.png`);
     await page.screenshot({ path: screenshotPath });
 
+    // ST-25: header-click sorting (checked once, at the widest viewport, after
+    // the screenshot so the capture shows the default order). Note: this
+    // asserts a strict global reversal, which holds when no Offer rows are
+    // pinned above the rest (the local dataset has none on the Active grid).
+    if (viewport.width === 1440) {
+      const activeTable = () => page.evaluateHandle(() => document.querySelectorAll('table')[0]);
+      const companyOrder = async () => {
+        const table = await activeTable();
+        return table.evaluate((el) =>
+          [...el.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('td a span')?.textContent?.trim() ?? ''),
+        );
+      };
+      const clickCompanyHeader = async () => {
+        const table = await activeTable();
+        await table.evaluate((el) => {
+          const button = [...el.querySelectorAll('thead th button')].find((b) =>
+            b.textContent.includes('Company / Job'),
+          );
+          button?.click();
+        });
+      };
+      const companyAriaSort = async () => {
+        const table = await activeTable();
+        return table.evaluate((el) => {
+          const th = [...el.querySelectorAll('thead th')].find((t) => t.textContent.includes('Company / Job'));
+          return th?.getAttribute('aria-sort') ?? null;
+        });
+      };
+
+      const before = await companyOrder();
+      await clickCompanyHeader();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const afterFirst = await companyOrder();
+      const sortAfterFirst = await companyAriaSort();
+
+      await clickCompanyHeader();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const afterSecond = await companyOrder();
+      const sortAfterSecond = await companyAriaSort();
+
+      const ascending = [...afterFirst].sort((a, b) => a.localeCompare(b));
+      if (JSON.stringify(afterFirst) !== JSON.stringify(ascending)) {
+        problems.push(`Company header first click did not sort A→Z (aria-sort=${sortAfterFirst})`);
+      }
+      if (sortAfterFirst !== 'ascending') {
+        problems.push(`Company header aria-sort after first click = ${sortAfterFirst}, expected ascending`);
+      }
+      if (JSON.stringify(afterSecond) !== JSON.stringify([...afterFirst].reverse())) {
+        problems.push('Company header second click did not reverse the order');
+      }
+      if (sortAfterSecond !== 'descending') {
+        problems.push(`Company header aria-sort after second click = ${sortAfterSecond}, expected descending`);
+      }
+      if (JSON.stringify(afterSecond) === JSON.stringify(before)) {
+        problems.push('Company header clicks did not change the row order');
+      }
+    }
+
     if (problems.length > 0) {
       failures++;
       console.log(`FAIL ${viewport.width}x${viewport.height} — screenshot: ${screenshotPath}`);

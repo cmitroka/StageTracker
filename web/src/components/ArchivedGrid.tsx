@@ -1,15 +1,22 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type OpportunityRow } from '../api/client';
-import { formatMonthDay } from '../lib/grid';
+import { formatMonthDay, nextSortState, sortRows, type SortKey, type SortState } from '../lib/grid';
+import { SortableHeader } from './SortableHeader';
 import { StatusPill } from './StatusPill';
 
 const th = 'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-ink-muted';
 const td = 'px-3 py-3 align-top';
 
 /** ST-20: archived opportunities live here, off the Active and Closed grids,
- *  until they are unarchived back to Active. */
+ *  until they are unarchived back to Active.
+ *  ST-25: headers sort locally, opening in Last Event newest-first order. */
 export function ArchivedGrid({ rows }: { rows: OpportunityRow[] }) {
+  const [sortState, setSortState] = useState<SortState>({ key: 'lastEventDate', direction: 'desc' });
+  const sortedRows = sortRows(rows, sortState.key, sortState.direction);
+  const onSort = (key: SortKey) => setSortState((current) => nextSortState(current, key));
+
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
       {rows.length === 0 ? (
@@ -20,17 +27,17 @@ export function ArchivedGrid({ rows }: { rows: OpportunityRow[] }) {
         <table className="w-full min-w-[860px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-line bg-surface">
-              <th className={th}>Company / Job</th>
+              <SortableHeader label="Company / Job" sortKey="company" sortState={sortState} onSort={onSort} className={th} />
               <th className={th}>Status</th>
-              <th className={th}>Last Stage Reached</th>
-              <th className={th}>Initial Contact</th>
-              <th className={th}>Last Event</th>
+              <SortableHeader label="Last Stage Reached" sortKey="stage" sortState={sortState} onSort={onSort} className={th} />
+              <SortableHeader label="Initial Contact" sortKey="initialContactDate" sortState={sortState} onSort={onSort} className={th} />
+              <SortableHeader label="Last Event" sortKey="lastEventDate" sortState={sortState} onSort={onSort} className={th} />
               <th className={th}>Note</th>
               <th className={th} />
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {sortedRows.map((row) => (
               <tr key={row.id} className="border-b border-line last:border-0">
                 <td className={td}>
                   <Link to={`/jobs/${row.id}`} className="block hover:underline">
