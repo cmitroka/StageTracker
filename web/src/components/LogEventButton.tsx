@@ -17,7 +17,8 @@ const fieldClass =
 
 /** ST-24: "+ Log event" popover now logs a real contact event (type + direction +
  *  summary), replacing the legacy free-text note that no longer drives Last Event.
- *  Inbound events reset Days Waiting; outbound ones are history only. The optional
+ *  Inbound events and completed calls in either direction reset Days Waiting;
+ *  outbound emails, texts and other one-way check-ins are history only. The optional
  *  next-step refresh is kept via the opportunity update endpoint. */
 export function LogEventButton({ row }: { row: OpportunityRow }) {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
@@ -189,7 +190,7 @@ export function LogEventButton({ row }: { row: OpportunityRow }) {
               </div>
             </div>
             <p className="mb-3 text-xs text-ink-muted">
-              Inbound resets days waiting; outbound check-ins are history only.
+              Inbound events and completed calls reset days waiting; outbound emails and other one-way check-ins are history only.
             </p>
 
             <label className="mb-1 block text-xs font-medium text-ink-muted" htmlFor={`ev-note-${row.id}`}>

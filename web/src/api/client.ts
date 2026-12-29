@@ -69,6 +69,7 @@ export const api = {
 
   opportunity: (id: number | string) => request<OpportunityRow>(`/api/opportunities/${id}`),
 
+  // ST-34: read-only system audit log. Human contact updates use contact-events.
   events: (id: number | string) => request<EventRow[]>(`/api/opportunities/${id}/events`),
 
   createOpportunity: (body: CreateOpportunityRequest) =>
@@ -77,6 +78,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  /** @deprecated ST-34: POST /events returns 410. Use createContactEvent. */
   logEvent: (id: number | string, body: LogEventRequest) =>
     request<OpportunityRow>(`/api/opportunities/${id}/events`, {
       method: 'POST',

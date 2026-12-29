@@ -1,5 +1,5 @@
 import type { OpportunityRow, SettingsRow } from '../api/client';
-import { waitingDays, waitingTone, type Tone } from '../lib/grid';
+import { upcomingInterviewLabel, waitingDays, waitingTone, type Tone } from '../lib/grid';
 
 const toneClasses: Record<Tone, string> = {
   neutral: 'text-ink',
@@ -8,6 +8,16 @@ const toneClasses: Record<Tone, string> = {
 };
 
 export function DaysWaitingCell({ row, settings }: { row: OpportunityRow; settings: SettingsRow }) {
+  // ST-32: an upcoming interview means we are not waiting on the company.
+  const upcoming = upcomingInterviewLabel(row);
+  if (upcoming) {
+    return (
+      <span className="text-sm tabular-nums text-blue-fg" title={row.nextInterviewLabel ?? 'Upcoming interview'}>
+        {upcoming}
+      </span>
+    );
+  }
+
   const days = waitingDays(row);
 
   // ST-24: blank when there is no Last Event to count from.

@@ -38,6 +38,10 @@ public static class Database
         {
             Seed(connection);
         }
+
+        // ST-34: classify legacy audit rows after seed so first-run sample notes
+        // are reviewed too. Repeatable and idempotent.
+        LegacyEventMigration.Run(connection);
     }
 
     public static SqliteConnection OpenConnection()
@@ -249,6 +253,8 @@ public static class Database
           filename TEXT, body TEXT, word_count INTEGER
         );
 
+        -- ST-34: system audit log only (Added, Interview N scheduled / done, historical
+        -- notes). Human contact updates belong on contact_event. Last Event ignores this table.
         CREATE TABLE IF NOT EXISTS event (
           id INTEGER PRIMARY KEY,
           opportunity_id INTEGER NOT NULL REFERENCES opportunity(id) ON DELETE CASCADE,

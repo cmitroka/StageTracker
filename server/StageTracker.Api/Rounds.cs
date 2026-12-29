@@ -41,7 +41,8 @@ public record CreateRoundRequest(
     string? Phone,
     string? PrepNotes,
     string? QuestionsToAsk,
-    List<CreatePersonRequest>? People);
+    List<CreatePersonRequest>? People,
+    long? Guesstimate);
 
 public record UpdateRoundRequest(
     string? Name,
@@ -57,7 +58,8 @@ public record UpdateRoundRequest(
     string? Improve,
     string? Notes,
     string? Rating,
-    long? Guesstimate);
+    long? Guesstimate,
+    bool? ClearGuesstimate = null);
 
 public record JobDescriptionRow(string Body, long WordCount);
 
@@ -184,7 +186,7 @@ public static class RoundEndpoints
     {
         var errors = ValidateRound(
             request.ScheduledAt, request.DurationMin, request.VideoUrl, request.Address, request.Phone,
-            null, null);
+            null, null, request.Guesstimate);
 
         if (request.RoundNumber is < 1)
         {
@@ -222,10 +224,10 @@ public static class RoundEndpoints
             """
             INSERT INTO round
               (opportunity_id, round_number, name, state, scheduled_at, time_zone, duration_min,
-               video_url, address, phone, prep_notes, questions_to_ask)
+               video_url, address, phone, prep_notes, questions_to_ask, guesstimate)
             VALUES
               (@id, @roundNumber, @Name, 'next_up', @ScheduledAt, @TimeZone, @DurationMin,
-               @VideoUrl, @Address, @Phone, @PrepNotes, @QuestionsToAsk);
+               @VideoUrl, @Address, @Phone, @PrepNotes, @QuestionsToAsk, @Guesstimate);
             SELECT last_insert_rowid();
             """,
             new
@@ -240,7 +242,8 @@ public static class RoundEndpoints
                 request.Address,
                 request.Phone,
                 request.PrepNotes,
-                request.QuestionsToAsk
+                request.QuestionsToAsk,
+                request.Guesstimate
             },
             transaction);
 
@@ -278,7 +281,12 @@ public static class RoundEndpoints
 
         var errors = ValidateRound(
             scheduledAt, request.DurationMin ?? current.DurationMin,
-            videoUrl, address, phone, request.Rating, current.State);
+            videoUrl, address, phone, request.Rating, current.State, request.Guesstimate);
+
+        if (request.ClearGuesstimate is true && request.Guesstimate is not null)
+        {
+            errors["guesstimate"] = ["Send a new chance to advance, or clear it, not both."];
+        }
 
         if (errors.Count > 0)
         {
@@ -317,7 +325,10 @@ public static class RoundEndpoints
         SetText("improve", request.Improve);
         SetText("notes", request.Notes);
         SetText("rating", request.Rating);
-        if (request.Guesstimate is not null) Set("guesstimate", request.Guesstimate);
+        // ST-36: null Guesstimate leaves the stored value alone so saving other
+        // fields cannot wipe it. ClearGuesstimate is the explicit clear path.
+        if (request.ClearGuesstimate is true) Set("guesstimate", null);
+        else if (request.Guesstimate is not null) Set("guesstimate", request.Guesstimate);
 
         if (sets.Count > 0)
         {
@@ -550,7 +561,8 @@ public static class RoundEndpoints
         string? address,
         string? phone,
         string? rating,
-        string? state)
+        string? state,
+        long? guesstimate = null)
     {
         var errors = new Dictionary<string, string[]>();
 
@@ -578,6 +590,11 @@ public static class RoundEndpoints
         if (rating is not null && !Ratings.Contains(rating))
         {
             errors["rating"] = ["Use a rating from A+ to F."];
+        }
+
+        if (guesstimate is not null && (guesstimate < 0 || guesstimate > 100))
+        {
+            errors["guesstimate"] = ["Chance to advance must be an integer from 0 to 100."];
         }
 
         if (videoUrl is not null && videoUrl.Trim().Length > 0
