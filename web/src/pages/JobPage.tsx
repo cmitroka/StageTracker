@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type ContactEventRow } from '../api/client';
-import { formatFullDate, formatMonthDay, waitingDays } from '../lib/grid';
+import { api, ApiError, type ContactEventRow } from '../api/client';
+import { formatFullDate, formatMonthDay, upcomingInterviewLabel, waitingDays } from '../lib/grid';
 import { StageCell } from '../components/StageCell';
 import { StatusPill } from '../components/StatusPill';
 import { AddRoundDialog } from '../components/AddRoundDialog';
@@ -101,6 +101,7 @@ export function JobPage() {
   const [priority, setPriority] = useState<string | undefined>();
   const [payLabel, setPayLabel] = useState<string | undefined>();
   const [payValue, setPayValue] = useState<string | undefined>();
+  const [headerError, setHeaderError] = useState<string | null>(null);
   const [dataRefreshed, setDataRefreshed] = useState<Date | null>(null);
 
   useEffect(() => {
@@ -129,6 +130,32 @@ export function JobPage() {
 
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+
+  const saveHeader = useMutation({
+    mutationFn: () =>
+      api.updateOpportunity(Number(id), {
+        company,
+        jobTitle,
+        workMode: workMode ?? '',
+        priority,
+        payLabel: payLabel ?? '',
+        payValue: payValue ?? '',
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+      void queryClient.invalidateQueries({ queryKey: ['opportunity', id] });
+      setHeaderError(null);
+      setEditingHeader(false);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError) {
+        const first = Object.values(error.fieldErrors)[0]?.[0];
+        setHeaderError(first ?? error.message);
+        return;
+      }
+      setHeaderError('Could not save these details. Please try again.');
+    },
+  });
 
   // ST-20: archive from the card too, behind a confirmation; archiving lands on
   // the Archived page, unarchiving refreshes this card back in Active.
@@ -173,21 +200,33 @@ export function JobPage() {
   const opportunity = query.data;
   const rounds = [...(roundsQuery.data ?? [])].sort((a, b) => Number(b.roundNumber) - Number(a.roundNumber));
 
-  function saveHeader() {
-    setEditingHeader(false);
-    // Build the update body from the edited fields
-    const body: Record<string, string | null> = {};
-    if (company !== undefined) body.company = company;
-    if (jobTitle !== undefined) body.jobTitle = jobTitle;
-    if (workMode !== undefined) body.workMode = workMode;
-    if (priority !== undefined) body.priority = priority;
-    if (payLabel !== undefined) body.payLabel = payLabel;
-    if (payValue !== undefined) body.payValue = payValue;
+  function resetHeaderDraft() {
+    setCompany(opportunity.company);
+    setJobTitle(opportunity.jobTitle);
+    setWorkMode(opportunity.workMode ?? undefined);
+    setPriority(opportunity.priority);
+    setPayLabel(opportunity.payLabel ?? undefined);
+    setPayValue(opportunity.payValue ?? undefined);
+    setHeaderError(null);
+  }
 
-    // TODO: uncomment and integrate with api.updateOpportunity when ready
-    // api.updateOpportunity(opportunity.id, body as any).then(() => {
-    //   void queryClient.invalidateQueries({ queryKey: ['opportunity', opportunity.id] });
-    // });
+  function beginHeaderEdit() {
+    resetHeaderDraft();
+    setEditingHeader(true);
+  }
+
+  function cancelHeaderEdit() {
+    resetHeaderDraft();
+    setEditingHeader(false);
+  }
+
+  function submitHeader() {
+    if (!company.trim() || !jobTitle.trim()) {
+      setHeaderError('Company and job title are required.');
+      return;
+    }
+    setHeaderError(null);
+    saveHeader.mutate();
   }
 
   return (
@@ -276,16 +315,17 @@ export function JobPage() {
                 <>
                   <button
                     type="button"
-                    onClick={() => saveHeader()}
+                    onClick={() => submitHeader()}
                     className="rounded-md bg-green-fg px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-                    disabled={true}
+                    disabled={saveHeader.isPending}
                   >
-                    Saving…
+                    {saveHeader.isPending ? 'Saving…' : 'Save'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditingHeader(false)}
-                    className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface"
+                    onClick={() => cancelHeaderEdit()}
+                    disabled={saveHeader.isPending}
+                    className="rounded-md border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface disabled:opacity-50"
                   >
                     Cancel
                   </button>
@@ -294,7 +334,7 @@ export function JobPage() {
                 <>
                   <button
                     type="button"
-                    onClick={() => setEditingHeader(true)}
+                    onClick={() => beginHeaderEdit()}
                     className="rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-surface"
                   >
                     Edit
@@ -325,13 +365,25 @@ export function JobPage() {
                 </>
               )}
             </div>
+            {headerError && (
+              <p className="mt-2 text-xs text-red-fg">{headerError}</p>
+            )}
             {archiveToggle.isError && (
               <p className="mt-2 text-xs text-red-fg">Could not update this opportunity. Please try again.</p>
             )}
           </div>
           <div className="text-right">
-            <p className="text-xs text-ink-muted">Days waiting</p>
-            <p className="text-2xl font-semibold text-ink">{waitingDays(opportunity) ?? '—'}</p>
+            {upcomingInterviewLabel(opportunity) ? (
+              <>
+                <p className="text-xs text-ink-muted">Next interview</p>
+                <p className="text-2xl font-semibold text-blue-fg">{upcomingInterviewLabel(opportunity)}</p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-ink-muted">Days waiting</p>
+                <p className="text-2xl font-semibold text-ink">{waitingDays(opportunity) ?? '—'}</p>
+              </>
+            )}
           </div>
         </div>
 

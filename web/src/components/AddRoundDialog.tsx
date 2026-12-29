@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api, ApiError, type CreateRoundRequest, type RoundRow, type UpdateRoundRequest } from '../api/client';
+import { formatGuesstimate, parseGuesstimate } from '../lib/grid';
 
 const schema = z
   .object({
@@ -31,6 +32,10 @@ const schema = z
     prepNotes: z.string(),
     questionsToAsk: z.string(),
     people: z.array(z.object({ name: z.string().trim(), title: z.string().trim() })),
+    guesstimate: z
+      .string()
+      .trim()
+      .refine((value) => parseGuesstimate(value).ok, 'Chance to advance must be a whole number from 0 to 100.'),
   })
   .refine((value) => value.videoUrl !== '' || value.address !== '' || value.phone !== '', {
     message: 'Add a video link, a physical address or a phone number.',
@@ -55,6 +60,7 @@ function defaultsFor(round?: RoundRow): FormValues {
       prepNotes: '',
       questionsToAsk: '',
       people: [],
+      guesstimate: '',
     };
   }
 
@@ -75,6 +81,7 @@ function defaultsFor(round?: RoundRow): FormValues {
       name: person.name,
       title: person.title ?? '',
     })),
+    guesstimate: formatGuesstimate(round.guesstimate),
   };
 }
 
@@ -138,9 +145,16 @@ export function AddRoundDialog({
           rating: null,
           guesstimate: null,
         };
+        const parsed = parseGuesstimate(values.guesstimate);
+        const original = formatGuesstimate(round.guesstimate);
+        if (parsed.ok && values.guesstimate.trim() !== original) {
+          if (parsed.value === null) body.clearGuesstimate = true;
+          else body.guesstimate = parsed.value;
+        }
         return api.updateRound(round.id, body);
       }
 
+      const parsedCreate = parseGuesstimate(values.guesstimate);
       const body: CreateRoundRequest = {
         name: blank(values.name),
         roundNumber: values.roundNumber === '' ? null : Number(values.roundNumber),
@@ -153,6 +167,7 @@ export function AddRoundDialog({
         prepNotes: blank(values.prepNotes),
         questionsToAsk: blank(values.questionsToAsk),
         people: peopleList,
+        guesstimate: parsedCreate.ok ? parsedCreate.value : null,
       };
       return api.createRound(opportunityId, body);
     },
@@ -308,6 +323,22 @@ export function AddRoundDialog({
                 Phone
               </label>
               <input id="round-phone" placeholder="+1 555 0100" className={fieldClass} {...register('phone')} />
+            </div>
+
+            <div className="col-span-2">
+              <label className={labelClass} htmlFor="round-guesstimate">
+                Chance to advance
+              </label>
+              <input
+                id="round-guesstimate"
+                inputMode="numeric"
+                placeholder="0-100, or leave blank"
+                className={fieldClass}
+                {...register('guesstimate')}
+              />
+              {errors.guesstimate && (
+                <p className="mt-1 text-xs text-red-fg">{errors.guesstimate.message}</p>
+              )}
             </div>
 
             <div className="col-span-2">

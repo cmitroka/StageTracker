@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type RoundRow, type UpdateRoundRequest } from '../api/client';
-import { daysUntil } from '../lib/grid';
+import { daysUntil, formatGuesstimate, parseGuesstimate } from '../lib/grid';
 import { AddRoundDialog } from './AddRoundDialog';
 import { RoundTranscripts } from './RoundTranscripts';
 
@@ -55,12 +55,15 @@ function Line({ label, value }: { label: string; value: string | null | undefine
 export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /** ST-24: this round drives the grid's Last Event. */ isLastEvent?: boolean }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const storedGuesstimate = formatGuesstimate(round.guesstimate);
   const [debrief, setDebrief] = useState({
     rating: round.rating ?? '',
     wentWell: round.wentWell ?? '',
     improve: round.improve ?? '',
     notes: round.notes ?? '',
+    guesstimate: storedGuesstimate,
   });
+  const [guesstimateError, setGuesstimateError] = useState<string | null>(null);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['rounds'] });
@@ -82,6 +85,11 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
 
   const saveDebrief = useMutation({
     mutationFn: () => {
+      const parsed = parseGuesstimate(debrief.guesstimate);
+      if (!parsed.ok) {
+        throw new Error(parsed.error);
+      }
+
       const body: UpdateRoundRequest = {
         name: null,
         scheduledAt: null,
@@ -98,6 +106,14 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
         rating: debrief.rating === '' ? null : debrief.rating,
         guesstimate: null,
       };
+
+      // ST-36: omit an untouched chance-to-advance so other debrief fields cannot
+      // wipe it. Empty after a stored value is an explicit clear.
+      if (debrief.guesstimate.trim() !== storedGuesstimate) {
+        if (parsed.value === null) body.clearGuesstimate = true;
+        else body.guesstimate = parsed.value;
+      }
+
       return api.updateRound(round.id, body);
     },
     onSuccess: (updated) => {
@@ -106,7 +122,9 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
         wentWell: updated.wentWell ?? '',
         improve: updated.improve ?? '',
         notes: updated.notes ?? '',
+        guesstimate: formatGuesstimate(updated.guesstimate),
       });
+      setGuesstimateError(null);
       invalidate();
     },
   });
@@ -172,6 +190,9 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
         <Line label="Phone" value={round.phone} />
         <Line label="Prep" value={round.prepNotes} />
         <Line label="Questions" value={round.questionsToAsk} />
+        {round.guesstimate != null && round.guesstimate !== '' && (
+          <Line label="Chance to advance" value={`${Number(round.guesstimate)}%`} />
+        )}
         {round.people.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pt-1">
             {round.people.map((person) => (
@@ -215,11 +236,35 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
               ))}
             </select>
           </div>
-          <div className="flex items-end">
+          <div>
+            <label className="mb-1 block text-xs text-ink-muted" htmlFor={`guesstimate-${round.id}`}>
+              Chance to advance
+            </label>
+            <input
+              id={`guesstimate-${round.id}`}
+              inputMode="numeric"
+              placeholder="0-100"
+              disabled={!completed}
+              className={fieldClass}
+              value={debrief.guesstimate}
+              onChange={(event) => {
+                setGuesstimateError(null);
+                setDebrief((current) => ({ ...current, guesstimate: event.target.value }));
+              }}
+            />
+          </div>
+          <div className="col-span-2">
             {completed && (
               <button
                 type="button"
-                onClick={() => saveDebrief.mutate()}
+                onClick={() => {
+                  const parsed = parseGuesstimate(debrief.guesstimate);
+                  if (!parsed.ok) {
+                    setGuesstimateError(parsed.error);
+                    return;
+                  }
+                  saveDebrief.mutate();
+                }}
                 disabled={saveDebrief.isPending}
                 className="w-full rounded-md border border-line px-3 py-2 text-sm text-ink hover:bg-white disabled:opacity-50"
               >
@@ -267,8 +312,15 @@ export function RoundCard({ round, isLastEvent = false }: { round: RoundRow; /**
             />
           </div>
         </div>
-        {saveDebrief.isError && !(saveDebrief.error instanceof ApiError) && (
-          <p className="mt-2 text-xs text-red-fg">Could not save the debrief.</p>
+        {(guesstimateError
+          || (saveDebrief.error instanceof ApiError && saveDebrief.error.fieldErrors.guesstimate?.[0])
+          || (saveDebrief.isError && !(saveDebrief.error instanceof ApiError))) && (
+          <p className="mt-2 text-xs text-red-fg">
+            {guesstimateError
+              ?? (saveDebrief.error instanceof ApiError
+                ? saveDebrief.error.fieldErrors.guesstimate?.[0] ?? 'Could not save the debrief.'
+                : 'Could not save the debrief.')}
+          </p>
         )}
       </div>
 

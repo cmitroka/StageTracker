@@ -26,7 +26,14 @@ public record OpportunityRow(
     long LastCompletedRound,
     // ST-21: stored initial contact date, nulled at read time when it is not before
     // the first actual round (see LastEventLogic.VisibleInitialContactDate).
-    string? InitialContactDate);
+    string? InitialContactDate,
+    // ST-32: soonest upcoming non-cancelled round (at > now). Null when none remain.
+    // DaysWaiting is unchanged; the UI replaces the waiting counter with a countdown
+    // while NextInterviewAt is set. Last Event still means the newest item that
+    // already happened.
+    string? NextInterviewAt,
+    string? NextInterviewLabel,
+    long? NextInterviewInDays);
 
 public record SettingsRow(int AmberDays, int RedDays);
 
@@ -107,7 +114,11 @@ public static class Endpoints
           -- -1 sentinel (a CAST of NULL infers byte[] in Dapper; real values are >= 0).
           CAST(-1 AS INTEGER) AS DaysWaiting,
           CAST(COALESCE(CAST(o.last_completed_round AS INTEGER), 0) AS INTEGER) AS LastCompletedRound,
-          CAST(COALESCE(o.initial_contact_date, '') AS TEXT) AS InitialContactDate
+          CAST(COALESCE(o.initial_contact_date, '') AS TEXT) AS InitialContactDate,
+          -- ST-32 placeholders: WithLastEvents overwrites these from upcoming rounds.
+          CAST('' AS TEXT) AS NextInterviewAt,
+          CAST('' AS TEXT) AS NextInterviewLabel,
+          CAST(-1 AS INTEGER) AS NextInterviewInDays
         FROM v_grid o
         """;
 
@@ -135,9 +146,8 @@ public static class Endpoints
 
         api.MapPost("/opportunities/{id:int}/events", LogEvent)
             .WithName("LogEvent")
-            .Produces<OpportunityRow>()
-            .Produces(StatusCodes.Status404NotFound)
-            .Produces(StatusCodes.Status400BadRequest);
+            .Produces(StatusCodes.Status410Gone)
+            .Produces(StatusCodes.Status404NotFound);
 
         api.MapPost("/opportunities/{id:int}/status", SetStatus)
             .WithName("SetStatus")
@@ -315,55 +325,23 @@ public static class Endpoints
         return Results.Created($"/api/opportunities/{row.Id}", row);
     }
 
-    /// <summary>Spec section 5: log an event, optionally refreshing the Next Step.</summary>
+    /// <summary>
+    /// ST-34: legacy POST /events is deprecated. Human contact updates must go through
+    /// POST /api/opportunities/{id}/contact-events so Last Event and Days Waiting move.
+    /// System audit rows (Added, Interview N scheduled) are written internally only.
+    /// </summary>
     internal static IResult LogEvent(int id, LogEventRequest request)
     {
-        var errors = new Dictionary<string, string[]>();
-        if (string.IsNullOrWhiteSpace(request.Note))
-        {
-            errors["note"] = ["Note is required."];
-        }
-
-        var date = string.IsNullOrWhiteSpace(request.Date) ? Database.Today() : request.Date.Trim();
-        if (!DateTime.TryParseExact(date, "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out _))
-        {
-            errors["date"] = ["Use the format yyyy-MM-dd."];
-        }
-
-        if (errors.Count > 0)
-        {
-            return Results.ValidationProblem(errors);
-        }
-
         using var db = Database.OpenConnection();
         if (!OpportunityExists(db, id))
         {
             return Results.NotFound();
         }
 
-        using var transaction = db.BeginTransaction();
-        db.Execute(
-            "INSERT INTO event (opportunity_id, event_date, note, type) VALUES (@id, @date, @note, 'note')",
-            new { id, date, note = request.Note!.Trim() },
-            transaction);
-
-        // Null leaves the field alone; an empty string clears it.
-        if (request.NextStepText is not null || request.NextStepDate is not null)
-        {
-            db.Execute(
-                """
-                UPDATE opportunity SET
-                  next_step_text = COALESCE(@text, next_step_text),
-                  next_step_date = COALESCE(@stepDate, next_step_date)
-                WHERE id = @id
-                """,
-                new { id, text = request.NextStepText, stepDate = request.NextStepDate },
-                transaction);
-        }
-
-        transaction.Commit();
-
-        return Results.Ok(ReadRow(db, id));
+        return Results.Problem(
+            title: "Legacy /events writes are deprecated.",
+            detail: "Log human contact updates with POST /api/opportunities/{id}/contact-events. GET /api/opportunities/{id}/events is a read-only system audit log. Optional next-step updates belong on PATCH /api/opportunities/{id}.",
+            statusCode: StatusCodes.Status410Gone);
     }
 
     /// <summary>Spec sections 6 and 7: explicit status rules. Ghosted is only ever user-set.
@@ -517,7 +495,11 @@ public static class Endpoints
     internal static bool OpportunityExists(SqliteConnection db, int id)
         => db.ExecuteScalar<int>("SELECT COUNT(*) FROM opportunity WHERE id = @id", new { id }) > 0;
 
-    /// <summary>Spec section 5: the row's activity log, newest first.</summary>
+    /// <summary>
+    /// ST-34: read-only system audit log (Added, Interview N scheduled, Interview N done,
+    /// and any historical notes). These rows never drive Last Event. Human contact
+    /// updates live on /contact-events.
+    /// </summary>
     internal static IResult ListEvents(int id)
     {
         using var db = Database.OpenConnection();
@@ -565,6 +547,9 @@ public static class Endpoints
             LastEventLabel = row.LastEventLabel is "" ? null : row.LastEventLabel,
             DaysWaiting = row.DaysWaiting is -1 ? null : row.DaysWaiting,
             InitialContactDate = row.InitialContactDate is "" ? null : row.InitialContactDate,
+            NextInterviewAt = row.NextInterviewAt is "" ? null : row.NextInterviewAt,
+            NextInterviewLabel = row.NextInterviewLabel is "" ? null : row.NextInterviewLabel,
+            NextInterviewInDays = row.NextInterviewInDays is -1 ? null : row.NextInterviewInDays,
         };
 
     /// <summary>
@@ -615,6 +600,7 @@ public static class Endpoints
                 roundsForRow,
                 eventsByOpportunity.TryGetValue(row.Id, out var contactEvents) ? contactEvents : [],
                 now);
+            var upcoming = LastEventLogic.SoonestUpcomingRound(roundsForRow, now);
 
             return row with
             {
@@ -625,6 +611,9 @@ public static class Endpoints
                 // before the first actual (non-cancelled) round.
                 InitialContactDate = LastEventLogic.VisibleInitialContactDate(
                     row.InitialContactDate, roundsForRow),
+                NextInterviewAt = upcoming?.At.ToString("yyyy-MM-ddTHH:mm"),
+                NextInterviewLabel = upcoming?.Label,
+                NextInterviewInDays = LastEventLogic.DaysUntilInterview(upcoming, now),
             };
         }).ToList();
     }

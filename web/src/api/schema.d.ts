@@ -322,6 +322,8 @@ export interface components {
             prepNotes: null | string;
             questionsToAsk: null | string;
             people: null | components["schemas"]["CreatePersonRequest"][];
+            /** Format: int64 */
+            guesstimate: null | number | string;
         };
         EventRow: {
             /** Format: int64 */
@@ -364,6 +366,10 @@ export interface components {
             /** Format: int64 */
             lastCompletedRound: number | string;
             initialContactDate: null | string;
+            nextInterviewAt: null | string;
+            nextInterviewLabel: null | string;
+            /** Format: int64 */
+            nextInterviewInDays: null | number | string;
         };
         RoundPerson: {
             /** Format: int64 */
@@ -462,6 +468,7 @@ export interface components {
             rating: null | string;
             /** Format: int64 */
             guesstimate: null | number | string;
+            clearGuesstimate?: boolean | null;
         };
     };
     responses: never;

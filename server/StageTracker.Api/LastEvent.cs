@@ -11,12 +11,16 @@ public record ContactEventTiming(long Id, string EventDate, string Type, string 
 /// <summary>The item currently driving Last Event.</summary>
 public record LastEventWinner(string Kind, long SourceId, DateTime At, string Label);
 
+/// <summary>The soonest upcoming non-cancelled round, used to replace Days Waiting.</summary>
+public record UpcomingInterview(long SourceId, DateTime At, string Label);
+
 /// <summary>
-/// ST-24 pure Last Event / timeline rules, kept free of SQL and HTTP so they can be
-/// unit-tested with an injected "now".
+/// ST-24 / ST-32 / ST-33 pure Last Event / timeline rules, kept free of SQL and HTTP so
+/// they can be unit-tested with an injected "now".
 /// Last Event = the newest item that has already happened, from the union of
-/// past non-cancelled rounds and past <b>inbound</b> contact events. Future-dated
-/// items, outbound events, cancelled rounds and legacy log entries never count.
+/// past non-cancelled rounds, past inbound contact events, and past <b>Call</b>
+/// contact events in either direction. Future-dated items, one-way outbound
+/// Email/Text/LinkedIn/Other events, cancelled rounds and legacy log entries never count.
 /// </summary>
 public static class LastEventLogic
 {
@@ -78,7 +82,7 @@ public static class LastEventLogic
 
         foreach (var contactEvent in contactEvents)
         {
-            if (!string.Equals(contactEvent.Direction, "Inbound", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!CountsTowardLastEvent(contactEvent)) continue;
             var at = ParseMoment(contactEvent.EventDate);
             if (at is null || at.Value > now) continue;
 
@@ -88,6 +92,52 @@ public static class LastEventLogic
 
         return best;
     }
+
+    /// <summary>
+    /// ST-33: inbound events of every type count. A completed Call is two-way contact,
+    /// so a past Call counts whether Direction is Inbound or Outbound. One-way outbound
+    /// Email, Text, LinkedIn and Other events stay history-only.
+    /// </summary>
+    public static bool CountsTowardLastEvent(ContactEventTiming contactEvent)
+    {
+        if (string.Equals(contactEvent.Direction, "Inbound", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return string.Equals(contactEvent.Type, "Call", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// ST-32: soonest non-cancelled round whose scheduled time is still in the future
+    /// (<c>at &gt; now</c>). Cancelled rounds and rounds that have already started
+    /// (<c>at &lt;= now</c>) are ignored. Ties on the same instant prefer the lower id.
+    /// </summary>
+    public static UpcomingInterview? SoonestUpcomingRound(IEnumerable<RoundTiming> rounds, DateTime now)
+    {
+        UpcomingInterview? best = null;
+
+        foreach (var round in rounds)
+        {
+            if (string.Equals(round.State, "cancelled", StringComparison.OrdinalIgnoreCase)) continue;
+            var at = ParseMoment(round.ScheduledAt);
+            if (at is null || at.Value <= now) continue;
+
+            var candidate = new UpcomingInterview(round.Id, at.Value, InterviewLabel(round));
+            if (best is null
+                || candidate.At < best.At
+                || (candidate.At == best.At && candidate.SourceId < best.SourceId))
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Whole calendar days from today until the upcoming interview; 0 means today.</summary>
+    public static int? DaysUntilInterview(UpcomingInterview? upcoming, DateTime now)
+        => upcoming is null ? null : Math.Max(0, (upcoming.At.Date - now.Date).Days);
 
     /// <summary>Whole days from the winner's calendar date to today's; null when there is no winner.</summary>
     public static int? DaysWaiting(LastEventWinner? winner, DateTime now)

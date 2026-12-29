@@ -97,7 +97,7 @@ public class LastEventLogicTests
         Assert.Null(LastEventLogic.ComputeWinner([], [], Now));
         Assert.Null(LastEventLogic.DaysWaiting(null, Now));
 
-        // Only an outbound event and a future interview: still blank.
+        // Only an outbound email and a future interview: still blank.
         var winner = LastEventLogic.ComputeWinner(
             [Round(1, "2026-12-20T10:00", state: "next_up")],
             [Event(2, "2026-12-14", direction: "Outbound")],
@@ -212,6 +212,120 @@ public class LastEventLogicTests
 
         // Dec 7 is after the cancelled Dec 5 round but before the first actual one.
         Assert.Equal("2026-12-07", LastEventLogic.VisibleInitialContactDate("2026-12-07", rounds));
+    }
+
+    [Fact]
+    public void PastOutboundCallCountsTowardLastEvent()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(7, "2026-12-14", direction: "Outbound", type: "Call", summary: "Call with Kritika")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("event", winner.Kind);
+        Assert.Equal(7, winner.SourceId);
+        Assert.Equal("Call with Kritika", winner.Label);
+        Assert.Equal(1, LastEventLogic.DaysWaiting(winner, Now));
+    }
+
+    [Fact]
+    public void PastInboundCallStillCounts()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(8, "2026-12-13", direction: "Inbound", type: "Call", summary: "Recruiter called")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("event", winner.Kind);
+        Assert.Equal(8, winner.SourceId);
+        Assert.Equal(2, LastEventLogic.DaysWaiting(winner, Now));
+    }
+
+    [Fact]
+    public void FutureOutboundCallIsIgnoredUntilItsTimePasses()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(9, "2026-12-18T10:00", direction: "Outbound", type: "Call", summary: "Scheduled call")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("interview", winner.Kind);
+        Assert.Equal(1, winner.SourceId);
+    }
+
+    [Theory]
+    [InlineData("Email")]
+    [InlineData("Text")]
+    [InlineData("LinkedIn")]
+    [InlineData("Other")]
+    public void OutboundNonCallEventsStayExcluded(string type)
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(1, "2026-12-11T13:00")],
+            [Event(7, "2026-12-14", direction: "Outbound", type: type, summary: "Follow-up")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("interview", winner.Kind);
+        Assert.Equal(1, winner.SourceId);
+    }
+
+    [Fact]
+    public void TieOnSameInstantPrefersInterviewOverOutboundCall()
+    {
+        var winner = LastEventLogic.ComputeWinner(
+            [Round(3, "2026-12-12T10:00")],
+            [Event(9, "2026-12-12T10:00", direction: "Outbound", type: "Call", summary: "Call")],
+            Now);
+
+        Assert.NotNull(winner);
+        Assert.Equal("interview", winner.Kind);
+        Assert.Equal(3, winner.SourceId);
+    }
+
+    [Fact]
+    public void SoonestUpcomingRoundIgnoresCancelledAndPast()
+    {
+        var rounds = new[]
+        {
+            Round(1, "2026-12-11T13:00"),
+            Round(2, "2026-12-16T09:00", state: "cancelled", name: "Cancelled later", number: 2),
+            Round(3, "2026-12-18T10:00", state: "next_up", name: "Later panel", number: 3),
+            Round(4, "2026-12-17T09:00", state: "next_up", name: "Sooner panel", number: 4),
+            Round(5, "2026-12-15T08:00", state: "next_up", name: "Already started", number: 5),
+        };
+
+        var upcoming = LastEventLogic.SoonestUpcomingRound(rounds, Now);
+        Assert.NotNull(upcoming);
+        Assert.Equal(4, upcoming.SourceId);
+        Assert.Equal("Sooner panel", upcoming.Label);
+        Assert.Equal(2, LastEventLogic.DaysUntilInterview(upcoming, Now));
+    }
+
+    [Fact]
+    public void UpcomingRoundTodayHasZeroDaysUntil()
+    {
+        var upcoming = LastEventLogic.SoonestUpcomingRound(
+            [Round(2, "2026-12-15T16:00", state: "next_up", name: "Today panel")],
+            Now);
+
+        Assert.NotNull(upcoming);
+        Assert.Equal(0, LastEventLogic.DaysUntilInterview(upcoming, Now));
+    }
+
+    [Fact]
+    public void NoUpcomingRoundWhenOnlyPastOrCancelled()
+    {
+        Assert.Null(LastEventLogic.SoonestUpcomingRound(
+            [
+                Round(1, "2026-12-11T13:00"),
+                Round(2, "2026-12-20T10:00", state: "cancelled", name: "Cancelled future"),
+            ],
+            Now));
+        Assert.Null(LastEventLogic.DaysUntilInterview(null, Now));
     }
 }
 
@@ -402,7 +516,7 @@ public class LastEventIntegrationTests : IDisposable
 
         var (_, outboundBody) = await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
             (int)opportunityId,
-            new CreateContactEventRequest(DaysAgo(1), "Call", "Outbound", "Left a voicemail")));
+            new CreateContactEventRequest(DaysAgo(1), "Email", "Outbound", "Left a voicemail")));
         Assert.False(string.IsNullOrWhiteSpace(outboundBody));
 
         var row = await GetOpportunityAsync(opportunityId);
@@ -618,5 +732,288 @@ public class LastEventIntegrationTests : IDisposable
         var remaining = db.ExecuteScalar<int>(
             "SELECT COUNT(*) FROM attachment WHERE id = @id", new { id = created.Id });
         Assert.Equal(0, remaining);
+    }
+
+    [Fact]
+    public async Task OutboundCallUpdatesLastEvent_EmailOutboundDoesNot()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Onsite final", "completed", DaysAgo(10));
+
+        Assert.Equal(201, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(DaysAgo(5), "Email", "Outbound", "Chris checked in")))).Status);
+
+        var afterEmail = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Onsite final", afterEmail.LastEventLabel);
+        Assert.Equal(10, afterEmail.DaysWaiting);
+
+        Assert.Equal(201, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(DaysAgo(1), "Call", "Outbound", "Call with Kritika")))).Status);
+
+        var afterCall = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Call with Kritika", afterCall.LastEventLabel);
+        Assert.Equal(1, afterCall.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task FutureOutboundCallDoesNotCountUntilItHappens()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Onsite final", "completed", DaysAgo(4));
+
+        Assert.Equal(201, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(DaysFromNow(2), "Call", "Outbound", "Scheduled call")))).Status);
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Onsite final", row.LastEventLabel);
+        Assert.Equal(4, row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task UpcomingInterviewIsExposedWithoutChangingLastEvent()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Final panel", "completed", DaysAgo(11));
+        InsertRound(opportunityId, 2, "CTO interview", "next_up", DaysFromNow(6));
+        InsertRound(opportunityId, 3, "Later panel", "next_up", DaysFromNow(9));
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Final panel", row.LastEventLabel);
+        Assert.Equal(11, row.DaysWaiting);
+        Assert.Equal("CTO interview", row.NextInterviewLabel);
+        Assert.Equal(6, row.NextInterviewInDays);
+        Assert.False(string.IsNullOrWhiteSpace(row.NextInterviewAt));
+    }
+
+    [Fact]
+    public async Task CancelledFutureRoundDoesNotCountAsUpcoming()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Final panel", "completed", DaysAgo(8));
+        var futureId = InsertRoundReturningId(opportunityId, 2, "Cancelled next", "next_up", DaysFromNow(4));
+
+        Assert.Equal(204, (await ExecuteAsync(RoundEndpoints.CancelRound((int)futureId))).Status);
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Null(row.NextInterviewAt);
+        Assert.Null(row.NextInterviewInDays);
+        Assert.Equal("Final panel", row.LastEventLabel);
+        Assert.Equal(8, row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task PastUncompletedRoundIsNotUpcoming()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertRound(opportunityId, 1, "Yesterday screen", "next_up", DaysAgo(1));
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Null(row.NextInterviewAt);
+        Assert.Equal("Yesterday screen", row.LastEventLabel);
+        Assert.Equal(1, row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task UpcomingInterviewShowsEvenWhenLastEventIsBlank()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertLegacyLog(opportunityId, "Added");
+        InsertRound(opportunityId, 1, "First screen", "next_up", DaysFromNow(3));
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Null(row.LastEventDate);
+        Assert.Null(row.DaysWaiting);
+        Assert.Equal("First screen", row.NextInterviewLabel);
+        Assert.Equal(3, row.NextInterviewInDays);
+    }
+
+    [Fact]
+    public async Task LegacyEventsWriteIsDeprecated_ReadRemainsAuditOnly()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertLegacyLog(opportunityId, "Added");
+        InsertLegacyLog(opportunityId, "Recruiter replied");
+
+        var (writeStatus, writeBody) = await ExecuteAsync(Endpoints.LogEvent(
+            (int)opportunityId, new LogEventRequest(DaysAgo(1)[..10], "Trish emailed", null, null)));
+        Assert.Equal(410, writeStatus);
+        Assert.Contains("contact-events", writeBody, StringComparison.OrdinalIgnoreCase);
+
+        var (listStatus, listBody) = await ExecuteAsync(Endpoints.ListEvents((int)opportunityId));
+        Assert.Equal(200, listStatus);
+        var events = JsonSerializer.Deserialize<List<EventRow>>(listBody, JsonOptions)!;
+        Assert.Contains(events, item => item.Note == "Added");
+        Assert.Contains(events, item => item.Note == "Recruiter replied");
+        Assert.DoesNotContain(events, item => item.Note == "Trish emailed");
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Null(row.LastEventDate);
+        Assert.Null(row.DaysWaiting);
+    }
+
+    [Fact]
+    public async Task ContactEventWriteUpdatesLastEvent()
+    {
+        var opportunityId = InsertOpportunity();
+        InsertLegacyLog(opportunityId, "Added");
+
+        Assert.Equal(201, (await ExecuteAsync(ContactEventEndpoints.CreateContactEvent(
+            (int)opportunityId,
+            new CreateContactEventRequest(At(DateTime.Now.AddMinutes(-30)), "Email", "Inbound", "Trish emailed")))).Status);
+
+        var row = await GetOpportunityAsync(opportunityId);
+        Assert.Equal("Trish emailed", row.LastEventLabel);
+        Assert.Equal(0, row.DaysWaiting);
+    }
+
+    [Fact]
+    public void LegacyMigrationSkipsSystemRowsAndDuplicates_AndIsIdempotent()
+    {
+        var opportunityId = InsertOpportunity("Everforth-like");
+        InsertLegacyLog(opportunityId, "Added");
+        InsertLegacyLog(opportunityId, "Interview 1 scheduled", "round_scheduled");
+        InsertLegacyLog(opportunityId, "Had a coffee chat");
+        using (var db = Database.OpenConnection())
+        {
+            db.Execute(
+                """
+                INSERT INTO contact_event (opportunity_id, event_date, type, direction, summary)
+                VALUES (@opportunityId, @date, 'Email', 'Inbound', 'Already logged')
+                """,
+                new { opportunityId, date = Database.Today() });
+        }
+        InsertLegacyLog(opportunityId, "Already logged");
+
+        using (var db = Database.OpenConnection())
+        {
+            LegacyEventMigration.Run(db);
+            LegacyEventMigration.Run(db);
+
+            var statuses = db.Query<(object Note, string Status)>(
+                """
+                SELECT CAST(COALESCE(e.note, '') AS TEXT) AS Note, m.status AS Status
+                FROM event e
+                JOIN legacy_event_migration m ON m.event_id = e.id
+                WHERE e.opportunity_id = @opportunityId
+                """,
+                new { opportunityId }).ToList();
+
+            static string NoteText(object? note) => note is byte[] bytes
+                ? System.Text.Encoding.UTF8.GetString(bytes)
+                : Convert.ToString(note) ?? string.Empty;
+
+            Assert.Contains(statuses, row => NoteText(row.Note) == "Added" && row.Status == LegacyEventMigration.StatusSkippedSystem);
+            Assert.Contains(statuses, row => NoteText(row.Note) == "Interview 1 scheduled" && row.Status == LegacyEventMigration.StatusSkippedSystem);
+            Assert.Contains(statuses, row => NoteText(row.Note) == "Already logged" && row.Status == LegacyEventMigration.StatusSkippedDuplicate);
+            Assert.Contains(statuses, row => NoteText(row.Note) == "Had a coffee chat" && row.Status == LegacyEventMigration.StatusNeedsReview);
+
+            var contactCount = db.ExecuteScalar<int>(
+                "SELECT COUNT(*) FROM contact_event WHERE opportunity_id = @opportunityId",
+                new { opportunityId });
+            Assert.Equal(1, contactCount);
+
+            var migrationCount = db.ExecuteScalar<int>(
+                """
+                SELECT COUNT(*) FROM legacy_event_migration m
+                JOIN event e ON e.id = m.event_id
+                WHERE e.opportunity_id = @opportunityId
+                """,
+                new { opportunityId });
+            Assert.Equal(4, migrationCount);
+        }
+    }
+
+    [Fact]
+    public async Task HeaderFieldsPersistAndClearOptionalValues()
+    {
+        var opportunityId = InsertOpportunity("OldCo");
+
+        var (status, body) = await ExecuteAsync(Endpoints.UpdateOpportunity((int)opportunityId,
+            new UpdateOpportunityRequest(
+                Company: "NewCo",
+                JobTitle: "Staff Engineer",
+                WorkMode: "hybrid",
+                Priority: "A",
+                PayValue: "150000",
+                PayLabel: "ask")));
+        Assert.Equal(200, status);
+        var updated = JsonSerializer.Deserialize<OpportunityRow>(body, JsonOptions)!;
+        Assert.Equal("NewCo", updated.Company);
+        Assert.Equal("Staff Engineer", updated.JobTitle);
+        Assert.Equal("hybrid", updated.WorkMode);
+        Assert.Equal("A", updated.Priority);
+        Assert.Equal("150000", updated.PayValue);
+        Assert.Equal("ask", updated.PayLabel);
+
+        var (clearStatus, clearBody) = await ExecuteAsync(Endpoints.UpdateOpportunity((int)opportunityId,
+            new UpdateOpportunityRequest(WorkMode: "", PayValue: "", PayLabel: "")));
+        Assert.Equal(200, clearStatus);
+        var cleared = JsonSerializer.Deserialize<OpportunityRow>(clearBody, JsonOptions)!;
+        Assert.Null(cleared.WorkMode);
+        Assert.Null(cleared.PayValue);
+        Assert.Null(cleared.PayLabel);
+
+        Assert.Equal(400, (await ExecuteAsync(Endpoints.UpdateOpportunity((int)opportunityId,
+            new UpdateOpportunityRequest(Company: "  ")))).Status);
+    }
+
+    [Fact]
+    public async Task GuesstimateCanBeSetUpdatedClearedAndPreserved()
+    {
+        var opportunityId = InsertOpportunity();
+        var roundId = InsertRoundReturningId(opportunityId, 1, "Panel", "completed", DaysAgo(2));
+
+        using (var db = Database.OpenConnection())
+        {
+            db.Execute("UPDATE round SET guesstimate = 75 WHERE id = @roundId", new { roundId });
+        }
+
+        var (preserveStatus, preserveBody) = await ExecuteAsync(RoundEndpoints.UpdateRound((int)roundId,
+            new UpdateRoundRequest(
+                Name: null, ScheduledAt: null, TimeZone: null, DurationMin: null,
+                VideoUrl: null, Address: null, Phone: null, PrepNotes: null, QuestionsToAsk: null,
+                WentWell: "Clear stories", Improve: null, Notes: "Follow up", Rating: "A",
+                Guesstimate: null)));
+        Assert.Equal(200, preserveStatus);
+        var preserved = JsonSerializer.Deserialize<RoundRow>(preserveBody, JsonOptions)!;
+        Assert.Equal(75, preserved.Guesstimate);
+        Assert.Equal("A", preserved.Rating);
+
+        var (updateStatus, updateBody) = await ExecuteAsync(RoundEndpoints.UpdateRound((int)roundId,
+            new UpdateRoundRequest(
+                Name: null, ScheduledAt: null, TimeZone: null, DurationMin: null,
+                VideoUrl: null, Address: null, Phone: null, PrepNotes: null, QuestionsToAsk: null,
+                WentWell: null, Improve: null, Notes: null, Rating: null,
+                Guesstimate: 0)));
+        Assert.Equal(200, updateStatus);
+        Assert.Equal(0, JsonSerializer.Deserialize<RoundRow>(updateBody, JsonOptions)!.Guesstimate);
+
+        Assert.Equal(400, (await ExecuteAsync(RoundEndpoints.UpdateRound((int)roundId,
+            new UpdateRoundRequest(
+                Name: null, ScheduledAt: null, TimeZone: null, DurationMin: null,
+                VideoUrl: null, Address: null, Phone: null, PrepNotes: null, QuestionsToAsk: null,
+                WentWell: null, Improve: null, Notes: null, Rating: null,
+                Guesstimate: 101)))).Status);
+
+        var (clearStatus, clearBody) = await ExecuteAsync(RoundEndpoints.UpdateRound((int)roundId,
+            new UpdateRoundRequest(
+                Name: null, ScheduledAt: null, TimeZone: null, DurationMin: null,
+                VideoUrl: null, Address: null, Phone: null, PrepNotes: null, QuestionsToAsk: null,
+                WentWell: null, Improve: null, Notes: null, Rating: null,
+                Guesstimate: null, ClearGuesstimate: true)));
+        Assert.Equal(200, clearStatus);
+        Assert.Null(JsonSerializer.Deserialize<RoundRow>(clearBody, JsonOptions)!.Guesstimate);
+
+        var (setStatus, setBody) = await ExecuteAsync(RoundEndpoints.UpdateRound((int)roundId,
+            new UpdateRoundRequest(
+                Name: null, ScheduledAt: null, TimeZone: null, DurationMin: null,
+                VideoUrl: null, Address: null, Phone: null, PrepNotes: null, QuestionsToAsk: null,
+                WentWell: null, Improve: null, Notes: null, Rating: null,
+                Guesstimate: 100)));
+        Assert.Equal(200, setStatus);
+        Assert.Equal(100, JsonSerializer.Deserialize<RoundRow>(setBody, JsonOptions)!.Guesstimate);
     }
 }

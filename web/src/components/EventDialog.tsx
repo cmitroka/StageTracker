@@ -154,7 +154,7 @@ export function EventDialog({
               </select>
               {fieldErrors.direction && <p className="mt-1 text-xs text-red-fg">{fieldErrors.direction[0]}</p>}
               <p className="mt-1 text-xs text-ink-muted">
-                Inbound events reset days waiting; outbound check-ins are history only.
+                Inbound events and completed calls (either direction) reset days waiting; outbound emails, texts and other one-way check-ins are history only.
               </p>
             </div>
 

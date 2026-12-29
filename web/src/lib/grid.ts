@@ -64,14 +64,50 @@ export function daysUntil(iso: string): number {
   return Math.round((parseIso(iso).getTime() - parseIso(todayIso()).getTime()) / DAY_MS);
 }
 
-/** ST-24: null means no Last Event yet, so there is nothing to count waiting from. */
-export function waitingDays(row: OpportunityRow): number | null {
-  if (typeof row.daysWaiting === 'number') return row.daysWaiting;
-  if (typeof row.daysWaiting === 'string' && row.daysWaiting !== '') {
-    const parsed = Number(row.daysWaiting);
+function asNumber(value: number | string | null | undefined): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value !== '') {
+    const parsed = Number(value);
     if (!Number.isNaN(parsed)) return parsed;
   }
+  return null;
+}
+
+/** ST-24: null means no Last Event yet, so there is nothing to count waiting from. */
+export function waitingDays(row: OpportunityRow): number | null {
+  const stored = asNumber(row.daysWaiting);
+  if (stored !== null) return stored;
   return row.lastEventDate ? daysSince(row.lastEventDate.slice(0, 10)) : null;
+}
+
+/** ST-32: calendar days until the soonest upcoming interview, or null when none. */
+export function upcomingInterviewDays(row: OpportunityRow): number | null {
+  if (!row.nextInterviewAt) return null;
+  const stored = asNumber(row.nextInterviewInDays);
+  if (stored !== null) return stored;
+  return Math.max(0, daysUntil(row.nextInterviewAt.slice(0, 10)));
+}
+
+export function hasUpcomingInterview(row: OpportunityRow): boolean {
+  return upcomingInterviewDays(row) !== null;
+}
+
+/** ST-32 countdown copy matching the round-card badges, kept compact for the grid. */
+export function upcomingInterviewLabel(row: OpportunityRow): string | null {
+  const days = upcomingInterviewDays(row);
+  if (days === null) return null;
+  if (days === 0) return 'Today';
+  return `In ${days}d`;
+}
+
+/**
+ * Days Waiting used for highlighting, stalled/expired chips, and sorting.
+ * ST-32: a scheduled upcoming interview means the row is not waiting, so the
+ * stale wait count must not mark it overdue.
+ */
+export function waitingDaysForAttention(row: OpportunityRow): number | null {
+  if (hasUpcomingInterview(row)) return null;
+  return waitingDays(row);
 }
 
 export function waitingTone(days: number, settings: SettingsRow): Tone {
@@ -82,7 +118,7 @@ export function waitingTone(days: number, settings: SettingsRow): Tone {
 
 /** Spec section 3: amber waiting, or a Next Step date within 2 days. A missing date is never overdue. */
 export function needsAttention(row: OpportunityRow, settings: SettingsRow): boolean {
-  const days = waitingDays(row);
+  const days = waitingDaysForAttention(row);
   if (days !== null && days >= settings.amberDays) return true;
   if (row.nextStepDate && daysUntil(row.nextStepDate) <= 2) return true;
   return false;
@@ -95,9 +131,9 @@ export function filterRows(rows: OpportunityRow[], chip: Chip, settings: Setting
     case 'offers':
       return rows.filter((row) => row.status === 'offer');
     case 'stalled':
-      return rows.filter((row) => (waitingDays(row) ?? -1) >= settings.redDays);
+      return rows.filter((row) => (waitingDaysForAttention(row) ?? -1) >= settings.redDays);
     case 'expired':
-      return rows.filter((row) => row.status === 'offer' && (waitingDays(row) ?? -1) >= settings.redDays * 2);
+      return rows.filter((row) => row.status === 'offer' && (waitingDaysForAttention(row) ?? -1) >= settings.redDays * 2);
     case 'attention':
       return rows.filter((row) => needsAttention(row, settings));
   }
@@ -105,9 +141,30 @@ export function filterRows(rows: OpportunityRow[], chip: Chip, settings: Setting
 
 const priorityRank: Record<string, number> = { A: 0, B: 1, C: 2 };
 
-/** Longest-waiting first; blank (null) days waiting sinks below an explicit 0. */
+/**
+ * ST-32 Days Waiting sort: scheduled opportunities sink last in both directions
+ * (they are not waiting). Among scheduled rows, the soonest interview comes first.
+ * Waiting rows keep numeric order; blank waiting still sinks below an explicit 0.
+ */
+function compareDaysWaiting(a: OpportunityRow, b: OpportunityRow, direction: SortDirection): number {
+  const aUpcoming = upcomingInterviewDays(a);
+  const bUpcoming = upcomingInterviewDays(b);
+  if (aUpcoming !== null || bUpcoming !== null) {
+    if (aUpcoming !== null && bUpcoming !== null) return aUpcoming - bUpcoming;
+    return aUpcoming !== null ? 1 : -1;
+  }
+
+  const aDays = waitingDays(a);
+  const bDays = waitingDays(b);
+  if (aDays === null && bDays === null) return 0;
+  if (aDays === null) return 1;
+  if (bDays === null) return -1;
+  return direction === 'asc' ? aDays - bDays : bDays - aDays;
+}
+
+/** Longest-waiting first; scheduled and blank rows sink below an explicit wait. */
 function byDaysWaitingDesc(a: OpportunityRow, b: OpportunityRow): number {
-  return (waitingDays(b) ?? -1) - (waitingDays(a) ?? -1);
+  return compareDaysWaiting(a, b, 'desc');
 }
 
 /** Date ascending with missing dates last in BOTH directions. */
@@ -163,22 +220,9 @@ export function sortRows(rows: OpportunityRow[], key: SortKey, direction: SortDi
       case 'lastEventDate':
         compared = compareDatesNullsLast(a.lastEventDate, b.lastEventDate, direction);
         break;
-      case 'daysWaiting': {
-        const aDays = waitingDays(a);
-        const bDays = waitingDays(b);
-        // Missing values sink last in both directions (as with dates above).
-        compared =
-          aDays === null && bDays === null
-            ? 0
-            : aDays === null
-              ? 1
-              : bDays === null
-                ? -1
-                : direction === 'asc'
-                  ? aDays - bDays
-                  : bDays - aDays;
+      case 'daysWaiting':
+        compared = compareDaysWaiting(a, b, direction);
         break;
-      }
       default:
         compared = compareByKey(a, b, key);
         if (direction === 'desc') compared = -compared;
@@ -219,4 +263,23 @@ export function formatDateTime(iso: string): string {
 
 export function formatFullDate(iso: string): string {
   return parseIso(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** ST-36: empty means unset; otherwise an integer from 0 to 100. */
+export function parseGuesstimate(raw: string): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === '') return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: 'Chance to advance must be a whole number from 0 to 100.' };
+  }
+  const value = Number(trimmed);
+  if (value < 0 || value > 100) {
+    return { ok: false, error: 'Chance to advance must be a whole number from 0 to 100.' };
+  }
+  return { ok: true, value };
+}
+
+export function formatGuesstimate(value: number | string | null | undefined): string {
+  if (value == null || value === '') return '';
+  return String(Number(value));
 }
